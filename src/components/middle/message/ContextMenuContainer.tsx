@@ -90,6 +90,7 @@ import { getSelectionAsFormattedText } from './helpers/getSelectionAsFormattedTe
 import { getSelectionAsRichQuote } from './helpers/getSelectionAsRichQuote';
 import { isSelectionRangeInsideMessage } from './helpers/isSelectionRangeInsideMessage';
 
+import useContext from '../../../hooks/data/useContext';
 import { useShallowSelector } from '../../../hooks/data/useSelector';
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
@@ -100,6 +101,7 @@ import useShowTransition from '../../../hooks/useShowTransition';
 import PinMessageModal from '../../common/PinMessageModal.async';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import MessageContextMenu from './MessageContextMenu';
+import MessageListTargetContext from './MessageListTargetContext';
 
 export type OwnProps = {
   isOpen: boolean;
@@ -520,6 +522,9 @@ const ContextMenuContainer = ({
     onClose();
   });
 
+  // Set when the message is shown outside the middle column, as in a video chat's own chat
+  const targetMessageList = useContext(MessageListTargetContext);
+
   const handleReply = useLastCallback(() => {
     const quoteText = !message.isEphemeral && !message.content.richMessage
       && selectionQuoteOffset !== UNQUOTABLE_OFFSET && selectionRange
@@ -530,6 +535,7 @@ const ContextMenuContainer = ({
       updateDraftReplyInfo({
         type: 'ephemeral',
         replyToMsgId: message.id,
+        messageList: targetMessageList,
       });
       closeMenu();
       return;
@@ -547,6 +553,7 @@ const ContextMenuContainer = ({
         quoteOffset,
         monoforumPeerId: savedDialogId,
         replyToPeerId: undefined,
+        messageList: targetMessageList,
       });
     }
     closeMenu();
@@ -568,7 +575,7 @@ const ContextMenuContainer = ({
       });
     } else {
       const messageId = message.isInAlbum ? selectAlbumMessageIdToEdit(getGlobal(), message) : message.id;
-      startEditingMessage({ messageId });
+      startEditingMessage({ messageId, messageList: targetMessageList });
     }
     closeMenu();
   });
@@ -851,7 +858,8 @@ const ContextMenuContainer = ({
         canUnfaveSticker={canUnfaveSticker}
         canCopy={canCopy}
         canCopyLink={canCopyLink}
-        canSelect={canSelect}
+        // Selected messages are acted on from the middle column, which a list shown elsewhere does not have
+        canSelect={canSelect && !targetMessageList}
         canDownload={canDownload}
         canSaveGif={canSaveGif}
         canManageMusicInProfile={canManageMusicInProfile}

@@ -142,12 +142,12 @@ addActionHandler('setHiddenBotKeyboardId', (global, actions, payload): ActionRet
 });
 
 addActionHandler('setEditingId', (global, actions, payload): ActionReturnType => {
-  const { messageId, tabId = getCurrentTabId() } = payload;
+  const { messageId, messageList: targetMessageList, tabId = getCurrentTabId() } = payload;
   if (messageId !== undefined && selectTabState(global, tabId).richMediaUploadBlockingCount) {
     return;
   }
 
-  const currentMessageList = selectCurrentMessageList(global, tabId);
+  const currentMessageList = targetMessageList || selectCurrentMessageList(global, tabId);
   if (!currentMessageList) {
     return undefined;
   }

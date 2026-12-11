@@ -3,6 +3,7 @@ import { withGlobal } from '../../../global';
 
 import type { ApiUser } from '../../../api/types';
 
+import { getPeerFullTitle } from '../../../global/helpers/peers';
 import { selectUser } from '../../../global/selectors';
 
 import useLang from '../../../hooks/useLang';
@@ -18,6 +19,8 @@ import styles from './GroupCallChat.module.scss';
 type OwnProps = {
   peerId: string;
   unreadCount?: number;
+  // Only a participant whose name contains it is listed
+  query?: string;
   onClick: (peerId: string) => void;
 };
 
@@ -28,6 +31,7 @@ type StateProps = {
 const GroupCallChatPeer = ({
   peerId,
   unreadCount,
+  query,
   user,
   onClick,
 }: OwnProps & StateProps) => {
@@ -38,6 +42,11 @@ const GroupCallChatPeer = ({
   });
 
   if (!user) {
+    return undefined;
+  }
+
+  const trimmedQuery = query?.trim().toLowerCase();
+  if (trimmedQuery && !getPeerFullTitle(lang, user)?.toLowerCase().includes(trimmedQuery)) {
     return undefined;
   }
 

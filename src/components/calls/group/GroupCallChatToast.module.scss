@@ -1,0 +1,54 @@
+// Above the toolbar at the bottom left of the videos, clear of the side panel and over the floating windows
+.root {
+  cursor: var(--custom-cursor, pointer);
+
+  position: absolute;
+  z-index: 1000;
+  bottom: 4.5rem;
+  left: 1rem;
+
+  display: flex;
+  gap: 0.625rem;
+  align-items: center;
+
+  width: min(22rem, calc(100% - 2rem));
+  padding: 0.5rem 0.375rem 0.5rem 0.625rem;
+  border-radius: var(--border-radius-default);
+
+  color: var(--color-text);
+
+  background: rgba(33, 33, 33, 0.96);
+  box-shadow: 0 0.25rem 1rem rgba(0, 0, 0, 0.4);
+
+  animation: toast-in 200ms ease-out;
+}
+
+.text {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.name {
+  :global(.fullName) {
+    font-size: 0.9375rem;
+    font-weight: var(--font-weight-medium);
+  }
+}
+
+.summary {
+  overflow: hidden;
+
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translateY(0.5rem);
+    opacity: 0;
+  }
+}

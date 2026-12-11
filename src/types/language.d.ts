@@ -3363,6 +3363,23 @@ export interface LangPair {
   'GroupCallPopOut': undefined;
   'GroupCallPopOutGallery': undefined;
   'GroupCallDock': undefined;
+  'GroupCallVideoOptions': undefined;
+  'GroupCallTileSize': undefined;
+  'GroupCallTileSmall': undefined;
+  'GroupCallTileMedium': undefined;
+  'GroupCallTileLarge': undefined;
+  'GroupCallAutoScroll': undefined;
+  'GroupCallAutoScrollOff': undefined;
+  'GroupCallAutoScrollSlow': undefined;
+  'GroupCallAutoScrollFast': undefined;
+  'GroupCallAutoScrollPages': undefined;
+  'GroupCallDataSaver': undefined;
+  'GroupCallHideStalledCameras': undefined;
+  'GroupCallChatEditing': undefined;
+  'GroupCallEmoji': undefined;
+  'GroupCallPopOutCall': undefined;
+  'GroupCallPopOutCallBack': undefined;
+  'GroupCallPoppedOut': undefined;
   'GroupInviteBadLink': undefined;
   'InfoUserTitle': undefined;
   'LaunchExeDontAsk': undefined;
@@ -5799,6 +5816,13 @@ export interface LangPairWithVariables<V = LangVariable> {
   'CreditsSummaryOptionsAbout': {
     'link': V;
   };
+  'GroupCallShortcut': {
+    'action': V;
+    'key': V;
+  };
+  'GroupCallChatReplyTo': {
+    'user': V;
+  };
   'MiniAppsDisclaimerButton': {
     'link': V;
   };
@@ -6654,7 +6678,8 @@ export interface LangKeyGroups {
       | 'UserInfoSetCustomPhoto'
       | 'UserInfoSetCustomPhotoSuccessPhotoText'
       | 'UserInfoSuggestPhoto'
-      | 'WebAppAddToAttachmentAllowMessages';
+      | 'WebAppAddToAttachmentAllowMessages'
+      | 'GroupCallChatReplyTo';
     variables: 'user';
   };
   'users': {
@@ -8075,6 +8100,11 @@ export interface LangKeyGroups {
     keys:
       | 'UsernameAlso';
     variables: 'usernames';
+  };
+  'action,key': {
+    keys:
+      | 'GroupCallShortcut';
+    variables: 'action' | 'key';
   };
   'id': {
     keys:

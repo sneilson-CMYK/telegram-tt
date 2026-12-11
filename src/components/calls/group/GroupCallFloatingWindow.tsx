@@ -16,6 +16,8 @@ import Button from '../../ui/Button';
 import styles from './GroupCallFloatingWindow.module.scss';
 
 const EDGE_MARGIN = 16;
+// A window moved this close to its place along an edge of the call window lands on it
+const SNAP_DISTANCE = 14;
 const DEFAULT_MIN_WIDTH = 200;
 const DEFAULT_MIN_HEIGHT = 160;
 // Above the call toolbar. A window that is clicked comes in front of the other ones.
@@ -24,6 +26,32 @@ const BASE_Z_INDEX = 4;
 let topZIndex = BASE_Z_INDEX;
 
 type DragMode = 'move' | 'resize';
+
+type ResizeEdges = {
+  top?: boolean;
+  right?: boolean;
+  bottom?: boolean;
+  left?: boolean;
+};
+
+// Each edge and each corner resizes the window
+const RESIZE_HANDLES: { name: string; edges: ResizeEdges }[] = [
+  { name: 'n', edges: { top: true } },
+  { name: 'e', edges: { right: true } },
+  { name: 's', edges: { bottom: true } },
+  { name: 'w', edges: { left: true } },
+  { name: 'ne', edges: { top: true, right: true } },
+  { name: 'se', edges: { bottom: true, right: true } },
+  { name: 'sw', edges: { bottom: true, left: true } },
+  { name: 'nw', edges: { top: true, left: true } },
+];
+
+type Bounds = {
+  minX: number;
+  minY: number;
+  maxRight: number;
+  maxBottom: number;
+};
 
 type OwnProps = {
   // Its place and size are remembered under this name
@@ -79,34 +107,69 @@ const GroupCallFloatingWindow = ({
     return topZIndex;
   });
 
-  // The window stays inside the call window, which may be larger than the element the window is positioned in
-  const fitRect = useLastCallback((newRect: CallWindowRect, mode?: DragMode): CallWindowRect => {
+  // The window stays inside the call window, which may be larger than the element the window is positioned in.
+  // Both are measured in the coordinates of that element.
+  const getBounds = useLastCallback((): Bounds | undefined => {
     const element = ref.current;
     const parent = element?.offsetParent;
-    const bounds = element?.closest('.modal-dialog') || parent;
-    if (!parent || !bounds) return newRect;
+    const bounds = element?.closest('.modal-dialog, [data-call-window]') || parent;
+    if (!parent || !bounds) return undefined;
 
     const parentRect = parent.getBoundingClientRect();
     const boundsRect = bounds.getBoundingClientRect();
-    const minX = boundsRect.left - parentRect.left;
-    const minY = boundsRect.top - parentRect.top;
-    const maxRight = boundsRect.right - parentRect.left;
-    const maxBottom = boundsRect.bottom - parentRect.top;
+    return {
+      minX: boundsRect.left - parentRect.left,
+      minY: boundsRect.top - parentRect.top,
+      maxRight: boundsRect.right - parentRect.left,
+      maxBottom: boundsRect.bottom - parentRect.top,
+    };
+  });
 
-    if (mode === 'resize') {
-      return {
-        ...newRect,
-        width: Math.max(Math.min(minWidth, boundsRect.width), Math.min(newRect.width, maxRight - newRect.x)),
-        height: Math.max(Math.min(minHeight, boundsRect.height), Math.min(newRect.height, maxBottom - newRect.y)),
-      };
+  const fitRect = useLastCallback((newRect: CallWindowRect, shouldSnap?: boolean): CallWindowRect => {
+    const bounds = getBounds();
+    if (!bounds) return newRect;
+
+    const {
+      minX, minY, maxRight, maxBottom,
+    } = bounds;
+    const width = Math.min(newRect.width, maxRight - minX);
+    const height = Math.min(newRect.height, maxBottom - minY);
+    let x = Math.max(minX, Math.min(newRect.x, maxRight - width));
+    let y = Math.max(minY, Math.min(newRect.y, maxBottom - height));
+
+    if (shouldSnap) {
+      x = snap(x, [minX + EDGE_MARGIN, maxRight - EDGE_MARGIN - width, minX, maxRight - width]);
+      y = snap(y, [minY + EDGE_MARGIN, maxBottom - EDGE_MARGIN - height, minY, maxBottom - height]);
     }
 
-    const width = Math.min(newRect.width, boundsRect.width);
-    const height = Math.min(newRect.height, boundsRect.height);
+    return {
+      x, y, width, height,
+    };
+  });
+
+  // The edges that are dragged move, the opposite ones stay where they are
+  const resizeRect = useLastCallback((
+    startRect: CallWindowRect, edges: ResizeEdges, deltaX: number, deltaY: number,
+  ): CallWindowRect => {
+    const bounds = getBounds();
+    const startRight = startRect.x + startRect.width;
+    const startBottom = startRect.y + startRect.height;
+    const maxWidth = bounds
+      ? (edges.left ? startRight - bounds.minX : bounds.maxRight - startRect.x) : Infinity;
+    const maxHeight = bounds
+      ? (edges.top ? startBottom - bounds.minY : bounds.maxBottom - startRect.y) : Infinity;
+
+    let { width, height } = startRect;
+    if (edges.right) width += deltaX;
+    if (edges.left) width -= deltaX;
+    if (edges.bottom) height += deltaY;
+    if (edges.top) height -= deltaY;
+    width = Math.max(Math.min(minWidth, maxWidth), Math.min(width, maxWidth));
+    height = Math.max(Math.min(minHeight, maxHeight), Math.min(height, maxHeight));
 
     return {
-      x: Math.max(minX, Math.min(newRect.x, maxRight - width)),
-      y: Math.max(minY, Math.min(newRect.y, maxBottom - height)),
+      x: edges.left ? startRight - width : startRect.x,
+      y: edges.top ? startBottom - height : startRect.y,
       width,
       height,
     };
@@ -156,13 +219,15 @@ const GroupCallFloatingWindow = ({
   useEffect(() => {
     if (!isFloating) return undefined;
 
+    // The call window may be in a window of its own
+    const ownerWindow = ref.current?.ownerDocument.defaultView || window;
     const handleResize = () => {
       setRect((current) => current && fitRect(current));
     };
 
-    window.addEventListener('resize', handleResize);
+    ownerWindow.addEventListener('resize', handleResize);
     return () => {
-      window.removeEventListener('resize', handleResize);
+      ownerWindow.removeEventListener('resize', handleResize);
     };
   }, [isFloating, fitRect]);
 
@@ -178,47 +243,57 @@ const GroupCallFloatingWindow = ({
     if (isFloating && !isHidden) bringToFront();
   }, [isFloating, isHidden, bringToFront]);
 
-  const startDrag = useLastCallback((e: React.MouseEvent<HTMLDivElement>, mode: DragMode) => {
-    if (e.button !== 0 || !rect) return;
+  // Mouse, pen or touch. The moves are followed in the document the window is in, which may be a pop-out window.
+  const startDrag = useLastCallback((e: React.PointerEvent<HTMLDivElement>, mode: DragMode, edges?: ResizeEdges) => {
+    const element = ref.current;
+    if (e.button !== 0 || !rect || !element) return;
 
     e.preventDefault();
+    bringToFront();
 
     const startRect = rect;
-    const { clientX: startX, clientY: startY } = e;
+    const { clientX: startX, clientY: startY, pointerId } = e;
+    const { ownerDocument } = element;
+    const handle = e.target as Element;
+    try {
+      // Keeps the moves coming when the pointer leaves the window, as over a video
+      handle.setPointerCapture(pointerId);
+    } catch {
+      // A pointer the browser does not track, as in a synthetic event
+    }
 
-    const handleMouseMove = (moveEvent: MouseEvent) => {
+    const handlePointerMove = (moveEvent: PointerEvent) => {
       const deltaX = moveEvent.clientX - startX;
       const deltaY = moveEvent.clientY - startY;
 
-      setRect(fitRect(mode === 'move' ? {
-        ...startRect,
-        x: startRect.x + deltaX,
-        y: startRect.y + deltaY,
-      } : {
-        ...startRect,
-        width: startRect.width + deltaX,
-        height: startRect.height + deltaY,
-      }, mode));
+      setRect(mode === 'move'
+        ? fitRect({ ...startRect, x: startRect.x + deltaX, y: startRect.y + deltaY }, true)
+        : resizeRect(startRect, edges!, deltaX, deltaY));
     };
 
-    const handleMouseUp = () => {
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
+    const handlePointerUp = () => {
+      ownerDocument.removeEventListener('pointermove', handlePointerMove);
+      ownerDocument.removeEventListener('pointerup', handlePointerUp);
+      ownerDocument.removeEventListener('pointercancel', handlePointerUp);
     };
 
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
+    ownerDocument.addEventListener('pointermove', handlePointerMove);
+    ownerDocument.addEventListener('pointerup', handlePointerUp);
+    ownerDocument.addEventListener('pointercancel', handlePointerUp);
   });
 
-  const handleHeaderMouseDown = useLastCallback((e: React.MouseEvent<HTMLDivElement>) => {
+  const handleHeaderPointerDown = useLastCallback((e: React.PointerEvent<HTMLDivElement>) => {
     // The buttons in the header are not handles
     if ((e.target as HTMLElement).closest('button')) return;
 
     startDrag(e, 'move');
   });
 
-  const handleResizeMouseDown = useLastCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    startDrag(e, 'resize');
+  // A double click on the title bar puts the window back in its place
+  const handleHeaderDoubleClick = useLastCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+
+    onDock();
   });
 
   function buildStyle() {
@@ -240,10 +315,10 @@ const GroupCallFloatingWindow = ({
         className,
       )}
       style={buildStyle()}
-      onMouseDown={isFloating ? bringToFront : undefined}
+      onPointerDown={isFloating ? bringToFront : undefined}
     >
       {isFloating && (
-        <div className={styles.header} onMouseDown={handleHeaderMouseDown}>
+        <div className={styles.header} onPointerDown={handleHeaderPointerDown} onDoubleClick={handleHeaderDoubleClick}>
           <span className={styles.title}>{title}</span>
           {headerActions}
           <Button
@@ -267,9 +342,31 @@ const GroupCallFloatingWindow = ({
         </div>
       )}
       {children}
-      {isFloating && <div className={styles.resizeHandle} onMouseDown={handleResizeMouseDown} />}
+      {isFloating && RESIZE_HANDLES.map(({ name, edges }) => (
+        <div
+          key={name}
+          className={buildClassName(styles.resizeHandle, styles[`resize${name[0].toUpperCase()}${name.slice(1)}`])}
+          data-resize={name}
+          onPointerDown={(e) => startDrag(e, 'resize', edges)}
+        />
+      ))}
     </div>
   );
 };
+
+// The closest of the targets within `SNAP_DISTANCE`, or the value itself
+function snap(value: number, targets: number[]) {
+  let snapped = value;
+  let distance = SNAP_DISTANCE;
+  targets.forEach((target) => {
+    const targetDistance = Math.abs(value - target);
+    if (targetDistance <= distance) {
+      snapped = target;
+      distance = targetDistance;
+    }
+  });
+
+  return snapped;
+}
 
 export default GroupCallFloatingWindow;

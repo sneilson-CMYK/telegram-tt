@@ -1,3 +1,25 @@
+.peers {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+// The search field in the call's dark colors
+.search {
+  --color-chat-hover: var(--group-call-panel-header-border-color);
+  --color-background: var(--group-call-panel-header-border-color);
+  --color-placeholders: var(--color-text-secondary);
+
+  flex-shrink: 0;
+  width: auto !important;
+  margin: 0.25rem 0.5rem 0.375rem;
+
+  :global(input) {
+    color: var(--color-text) !important;
+  }
+}
+
 .list {
   overflow-y: auto;
   flex: 1;
@@ -32,20 +54,18 @@
 }
 
 .conversation {
+  position: relative;
+
   display: flex;
   flex: 1;
   flex-direction: column;
+
   min-height: 0;
 
+  // Messages take clicks as in the main window: pictures open the viewer, names and links open what they name
   :global(.messages-container) {
-    pointer-events: none;
-
     // Prevent right column width calculation from applying
     width: 100% !important;
-  }
-
-  :global(.sticky-date span) {
-    pointer-events: none !important;
   }
 }
 
@@ -59,7 +79,34 @@
 }
 
 .backButton {
+  flex-shrink: 0;
   color: var(--color-text) !important;
+}
+
+.profileButton {
+  cursor: var(--custom-cursor, pointer);
+
+  overflow: hidden;
+  display: flex;
+  flex: 1;
+  gap: 0.5rem;
+  align-items: center;
+
+  min-width: 0;
+  padding: 0.25rem 0.375rem;
+  border: none;
+  border-radius: var(--border-radius-default-small);
+
+  color: inherit;
+  text-align: left;
+
+  background: none;
+
+  &:hover,
+  &:focus-visible {
+    background: rgba(255, 255, 255, 0.06);
+    outline: none;
+  }
 }
 
 // Analogue of `#MiddleColumn` from MiddleColumn.module.scss
@@ -95,12 +142,91 @@
 .composer {
   display: flex;
   flex-shrink: 0;
-  gap: 0.5rem;
-  align-items: center;
+  gap: 0.375rem;
+  align-items: flex-end;
 
   padding: 0.5rem;
 
   background: var(--group-call-panel-color);
+}
+
+// What the composer is doing: replying to a message or editing one
+.composerBar {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  align-items: center;
+
+  padding: 0.375rem 0.5rem 0 0.75rem;
+
+  background: var(--group-call-panel-color);
+}
+
+.composerBarIcon {
+  flex-shrink: 0;
+  font-size: 1.25rem;
+  color: var(--color-primary);
+}
+
+.composerBarText {
+  overflow: hidden;
+  flex: 1;
+
+  min-width: 0;
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--color-primary);
+
+  font-size: 0.8125rem;
+  line-height: 1.25;
+}
+
+.composerBarTitle {
+  font-weight: var(--font-weight-medium);
+  color: var(--color-primary);
+}
+
+.composerBarTitle,
+.composerBarSummary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composerBarSummary {
+  color: var(--color-text-secondary);
+}
+
+.emojiButton {
+  flex-shrink: 0;
+  color: var(--color-text-secondary) !important;
+}
+
+.emojiButtonActive {
+  color: var(--color-primary) !important;
+}
+
+// Over the messages, above the composer
+.emojiPicker {
+  position: absolute;
+  z-index: 2;
+  right: 0.5rem;
+  bottom: 3.5rem;
+  left: 0.5rem;
+
+  overflow: hidden;
+  display: flex;
+
+  height: min(18rem, 60%);
+  border-radius: var(--border-radius-default);
+
+  background: var(--color-background);
+  box-shadow: 0 0.25rem 1rem rgba(0, 0, 0, 0.35);
+}
+
+.emojiPickerContent {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
 }
 
 // Shown in place of the composer when a message cannot be sent from here
@@ -122,16 +248,22 @@
 }
 
 .input {
+  resize: none;
+
+  overflow-y: auto;
   flex: 1;
 
   min-width: 0;
   height: 2.5rem;
-  padding: 0 0.875rem;
+  padding: 0.5625rem 0.875rem;
   border: none;
   border-radius: 1.25rem;
 
+  font-family: inherit;
   font-size: 0.9375rem;
+  line-height: 1.375rem;
   color: var(--color-text);
+  overflow-wrap: anywhere;
 
   background: var(--group-call-panel-header-border-color);
   outline: none;

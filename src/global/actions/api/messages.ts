@@ -464,8 +464,8 @@ async function fetchAndStoreRichMessage(chat: ApiChat, messageId: number, isSche
 }
 
 addActionHandler('startEditingMessage', async (global, actions, payload): Promise<void> => {
-  const { messageId, tabId = getCurrentTabId() } = payload;
-  const messageList = selectCurrentMessageList(global, tabId);
+  const { messageId, messageList: targetMessageList, tabId = getCurrentTabId() } = payload;
+  const messageList = targetMessageList || selectCurrentMessageList(global, tabId);
   if (!messageList) {
     return;
   }
@@ -483,7 +483,7 @@ addActionHandler('startEditingMessage', async (global, actions, payload): Promis
     await getPromiseActions().loadRichMessage({ chatId, messageId, isScheduled });
 
     global = getGlobal();
-    const currentMessageList = selectCurrentMessageList(global, tabId);
+    const currentMessageList = targetMessageList || selectCurrentMessageList(global, tabId);
     const richMessage = (isScheduled
       ? selectScheduledMessage(global, chatId, messageId)
       : selectChatMessage(global, chatId, messageId))?.content.richMessage;
@@ -496,7 +496,7 @@ addActionHandler('startEditingMessage', async (global, actions, payload): Promis
     }
   }
 
-  actions.setEditingId({ messageId, tabId });
+  actions.setEditingId({ messageId, messageList: targetMessageList, tabId });
 });
 
 addActionHandler('loadMessagesById', async (global, actions, payload): Promise<void> => {
@@ -1031,8 +1031,8 @@ addActionHandler('clearDraft', (global, actions, payload): ActionReturnType => {
 });
 
 addActionHandler('updateDraftReplyInfo', (global, actions, payload): ActionReturnType => {
-  const { tabId = getCurrentTabId(), ...update } = payload;
-  const currentMessageList = selectCurrentMessageList(global, tabId);
+  const { tabId = getCurrentTabId(), messageList: targetMessageList, ...update } = payload;
+  const currentMessageList = targetMessageList || selectCurrentMessageList(global, tabId);
   if (!currentMessageList) {
     return;
   }
@@ -1077,8 +1077,8 @@ addActionHandler('updateDraftReplyInfo', (global, actions, payload): ActionRetur
 });
 
 addActionHandler('resetDraftReplyInfo', (global, actions, payload): ActionReturnType => {
-  const { tabId = getCurrentTabId() } = payload || {};
-  const currentMessageList = selectCurrentMessageList(global, tabId);
+  const { tabId = getCurrentTabId(), messageList: targetMessageList } = payload || {};
+  const currentMessageList = targetMessageList || selectCurrentMessageList(global, tabId);
   if (!currentMessageList) {
     return;
   }

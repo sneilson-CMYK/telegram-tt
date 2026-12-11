@@ -646,6 +646,8 @@ export interface ActionPayloads {
   };
   startEditingMessage: {
     messageId: number;
+    // The list the message is shown in, when it is not the current one
+    messageList?: MessageList;
   } & WithTabId;
   loadMessagesById: {
     chatId: string;
@@ -845,6 +847,7 @@ export interface ActionPayloads {
   };
   setEditingId: {
     messageId?: number;
+    messageList?: MessageList;
   } & WithTabId;
   markTypingDraftDone: {
     chatId: string;
@@ -1176,8 +1179,11 @@ export interface ActionPayloads {
   } & WithTabId;
   scrollMessageListToBottom: WithTabId | undefined;
 
-  updateDraftReplyInfo: (Partial<ApiInputMessageReplyInfo> | ApiInputEphemeralReplyInfo) & WithTabId;
-  resetDraftReplyInfo: WithTabId | undefined;
+  updateDraftReplyInfo: (Partial<ApiInputMessageReplyInfo> | ApiInputEphemeralReplyInfo) & WithTabId & {
+    // The list the reply is drafted in, when it is not the current one
+    messageList?: MessageList;
+  };
+  resetDraftReplyInfo: (WithTabId & { messageList?: MessageList }) | undefined;
   updateDraftSuggestedPostInfo: Partial<ApiInputSuggestedPostInfo> & WithTabId;
   resetDraftSuggestedPostInfo: WithTabId | undefined;
   initDraftFromSuggestedMessage: {

@@ -113,6 +113,8 @@ export default function useGroupCallVideoLayout({
   videoAspectRatios,
   split,
   galleryMode,
+  tileScale = 1,
+  isDataSaver,
 }: {
   primaryContainerRef: ElementRef<HTMLDivElement>;
   gridContainerRef: ElementRef<HTMLDivElement>;
@@ -124,6 +126,10 @@ export default function useGroupCallVideoLayout({
   videoAspectRatios: Record<string, number>;
   split: VideoSplit | undefined;
   galleryMode: VideoGalleryMode;
+  // Scales the smallest tile the grid shrinks to before it scrolls: larger tiles, or more of them in sight
+  tileScale?: number;
+  // Every video comes in the lowest layer, the one that takes the least data
+  isDataSaver?: boolean;
 }) {
   const [videoLayout, setVideoLayout] = useState<VideoLayout[]>([]);
   const [panelOffset, setPanelOffset] = useState(0);
@@ -184,7 +190,9 @@ export default function useGroupCallVideoLayout({
     const requestHeight = (item: VideoLayout, height: number) => {
       const key = buildVideoKey(item.participantId, item.type);
       // The magnified video is listed first
-      if (displayHeights[key] === undefined) displayHeights[key] = height;
+      if (displayHeights[key] === undefined) {
+        displayHeights[key] = isDataSaver && height > 0 ? Math.min(height, LOWEST_LAYER_HEIGHT) : height;
+      }
     };
 
     const primaryContainer = primaryContainerRef.current;
@@ -295,7 +303,7 @@ export default function useGroupCallVideoLayout({
         gridSize,
         gridParticipants.map(getAspectRatio),
         false,
-        isGridDocked ? MIN_ROW_HEIGHT : MIN_FLOATING_ROW_HEIGHT,
+        (isGridDocked ? MIN_ROW_HEIGHT : MIN_FLOATING_ROW_HEIGHT) * tileScale,
       );
 
       pinnedParticipants.forEach((video, i) => {
@@ -400,8 +408,9 @@ export default function useGroupCallVideoLayout({
 
   useEffect(recalculateLayout, [
     recalculateLayout, videoParticipants, isLandscapeLayout, pinnedVideos, videoAspectRatios, split, galleryMode,
+    tileScale,
   ]);
-  useEffect(updateVideoQualities, [updateVideoQualities, magnifiedVideo]);
+  useEffect(updateVideoQualities, [updateVideoQualities, magnifiedVideo, isDataSaver]);
 
   useResizeObserver(primaryContainerRef, recalculateLayout, !primaryContainerRef.current);
   // Catches the grid getting wide enough to measure its scrollbar

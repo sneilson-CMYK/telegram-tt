@@ -1,3 +1,6 @@
+import type { GalleryAutoScrollMode } from '../hooks/useGalleryAutoScroll';
+import type { VideoSplit } from '../hooks/useGroupCallVideoLayout';
+
 // How the call window was last arranged. Kept in this browser only, so that the next call opens the same way.
 const STORAGE_KEY = 'tt-group-call-layout';
 
@@ -10,6 +13,8 @@ export type CallWindowRect = {
   height: number;
 };
 
+export type CallTileSize = 'small' | 'medium' | 'large';
+
 export type CallLayoutPrefs = {
   participantsPlace?: CallPanelPlace;
   chatPlace?: CallPanelPlace;
@@ -17,6 +22,13 @@ export type CallLayoutPrefs = {
   isParticipantsWindowOpen?: boolean;
   isChatWindowOpen?: boolean;
   rects?: Record<string, CallWindowRect>;
+  isSpeakerView?: boolean;
+  // Where the gallery sits beside the pinned videos and how much of the room it takes, once the divider was moved
+  videoSplit?: VideoSplit;
+  tileSize?: CallTileSize;
+  autoScroll?: GalleryAutoScrollMode;
+  isDataSaver?: boolean;
+  shouldHideStalledCameras?: boolean;
 };
 
 let prefs: CallLayoutPrefs | undefined;

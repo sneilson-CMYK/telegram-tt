@@ -528,3 +528,90 @@
     width: 100%;
   }
 }
+
+// The media viewer and the story viewer open from the call's chat and come in front of the call window
+.root.belowViewers {
+  z-index: calc(var(--z-story-viewer) - 1);
+}
+
+// The call window's dark look for its menus, which may be rendered outside it
+.optionsMenu,
+.stalledMenu {
+  --color-text: #FFFFFF;
+  --color-text-secondary: #AAAAAA;
+  --color-background: #212121EE;
+  --color-background-compact-menu: #212121EE;
+  --color-item-active: #00000066;
+  --color-chat-hover: #FFFFFF14;
+
+  :global(.bubble) {
+    color: var(--color-text);
+    background: var(--color-background) !important;
+    backdrop-filter: blur(10px);
+  }
+}
+
+.optionsMenu {
+  :global(.bubble) {
+    min-width: 13rem;
+  }
+}
+
+.menuHeading {
+  padding: 0.375rem 1rem 0.125rem;
+
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+// Keeps the labels of unchecked choices in line with the checked one
+.menuIconSpace {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 1.5rem;
+  margin-inline-end: 1.25rem;
+}
+
+.stalledMenu {
+  z-index: var(--z-modal-menu);
+}
+
+.stalledTrigger {
+  cursor: var(--custom-cursor, pointer);
+
+  padding: 0;
+  border: none;
+
+  text-align: left;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.1875rem;
+
+  background: none;
+
+  &:hover {
+    color: var(--color-text);
+  }
+}
+
+// In its own window the call fills the window
+.root.poppedOut {
+  :global(.modal-container) {
+    position: fixed;
+    inset: 0;
+  }
+
+  :global(.modal-dialog) {
+    transform: none;
+
+    width: 100%;
+    max-width: none !important;
+    height: 100%;
+    min-height: 0;
+    max-height: none !important;
+    margin: 0;
+    border-radius: 0;
+  }
+}
