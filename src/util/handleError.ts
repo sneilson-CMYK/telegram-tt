@@ -3,7 +3,13 @@ import { isCurrentTabMaster } from './establishMultitabRole';
 import { throttle } from './schedulers';
 
 const DEBUG_ALERT_MSG = 'Shoot!\nSomething went wrong, please see the error details in Dev Tools Console.';
-const ARE_ERROR_ALERTS_ENABLED = true;
+// Off in this local copy: an alert stops the whole page until it is closed, a running call included.
+// Errors are written to the local diagnostics log instead.
+const ARE_ERROR_ALERTS_ENABLED = false;
+// TEMP DEBUG: the local receiver of the call diagnostics (call-debug-receiver.py)
+const ERROR_REPORT_URL = 'http://127.0.0.1:8799/';
+const MAX_REPORTED_MESSAGE_LENGTH = 300;
+const MAX_REPORTED_STACK_LINES = 25;
 
 let showError = true;
 let error: Error | undefined;
@@ -41,8 +47,29 @@ const throttleError = throttle((err) => {
 export function handleError(err: Error) {
   // eslint-disable-next-line no-console
   console.error(err);
+  reportErrorLocally(err);
   if (DEBUG && ARE_ERROR_ALERTS_ENABLED) {
     throttleError(err);
+  }
+}
+
+// TEMP DEBUG: only the error text and the code locations it came through, no message or chat data
+function reportErrorLocally(err: Error) {
+  try {
+    const message = String(err?.message || err).slice(0, MAX_REPORTED_MESSAGE_LENGTH);
+    const stack = typeof err?.stack === 'string'
+      ? err.stack.split('\n').slice(1, MAX_REPORTED_STACK_LINES + 1).map((line) => line.trim())
+      : undefined;
+
+    fetch(ERROR_REPORT_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      body: JSON.stringify({
+        at: Date.now(), kind: 'error', message, stack,
+      }),
+    }).catch(() => undefined);
+  } catch {
+    // Reporting must never fail the caller
   }
 }
 

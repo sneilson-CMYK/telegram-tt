@@ -4,6 +4,7 @@ import { getActions, withGlobal } from '../../../global';
 
 import type { GroupCallParticipant as TypeGroupCallParticipant } from '../../../lib/vibecalls';
 
+import { selectChatLastMessageId } from '../../../global/selectors';
 import { selectActiveGroupCall } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
 import { compareFields } from '../../../util/iteratees';
@@ -24,12 +25,15 @@ type OwnProps = {
 type StateProps = {
   participantsCount: number;
   participants?: Record<string, TypeGroupCallParticipant>;
+  // Comma-separated IDs of the participants there is a conversation with
+  idsWithMessagesKey: string;
 };
 
 const GroupCallParticipantList: FC<OwnProps & StateProps> = ({
   panelOffset,
   participants,
   participantsCount,
+  idsWithMessagesKey,
   isLandscape,
 }) => {
   const {
@@ -37,8 +41,15 @@ const GroupCallParticipantList: FC<OwnProps & StateProps> = ({
   } = getActions();
 
   const orderedParticipantIds = useMemo(() => {
-    return Object.values(participants || {}).sort(compareParticipants).map((participant) => participant.id);
-  }, [participants]);
+    const idsWithMessages = new Set(idsWithMessagesKey ? idsWithMessagesKey.split(',') : []);
+
+    // The participants there is a conversation with come first
+    return Object.values(participants || {})
+      .sort((a, b) => (
+        compareFields(idsWithMessages.has(a.id), idsWithMessages.has(b.id)) || compareParticipants(a, b)
+      ))
+      .map((participant) => participant.id);
+  }, [participants, idsWithMessagesKey]);
 
   const handleLoadMoreGroupCallParticipants = useLastCallback(() => {
     loadMoreGroupCallParticipants();
@@ -64,6 +75,7 @@ const GroupCallParticipantList: FC<OwnProps & StateProps> = ({
               key={participantId}
               teactOrderKey={orderedParticipantIds.indexOf(participantId)}
               participant={participants[participantId]}
+              isCompact={isLandscape}
             />
           )
         ),
@@ -83,9 +95,15 @@ export default memo(withGlobal<OwnProps>(
   (global): Complete<StateProps> => {
     const { participantsCount, participants } = selectActiveGroupCall(global) || {};
 
+    const idsWithMessagesKey = Object.values(participants || {})
+      .filter(({ id, isUser, isSelf }) => isUser && !isSelf && selectChatLastMessageId(global, id))
+      .map(({ id }) => id)
+      .join(',');
+
     return {
       participants,
       participantsCount: participantsCount || 0,
+      idsWithMessagesKey,
     };
   },
 )(GroupCallParticipantList));

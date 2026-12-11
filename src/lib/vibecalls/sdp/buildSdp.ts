@@ -20,10 +20,34 @@ export type Ssrc = {
   mid: string;
   isMain: boolean;
   isRemoved?: boolean;
+  // The connection has agreed that the section is closed, so another one may take its place
+  isRejected?: boolean;
   isVideo: boolean;
   isPresentation?: boolean;
   sourceGroups: SsrcGroup[];
 };
+
+// A section never leaves the description, so a call would collect one for every microphone and camera that has
+// ever been on, and each negotiation would take longer than the one before. A new section takes the place of a
+// closed one of its kind instead. That is only allowed once the connection has agreed that the place is closed.
+export function addSsrc(ssrcs: Ssrc[], ssrc: Ssrc) {
+  const index = ssrcs.findIndex((l) => l.isRemoved && l.isRejected && !l.isMain && l.isVideo === ssrc.isVideo);
+  if (index === -1) {
+    ssrcs.push(ssrc);
+    return false;
+  }
+
+  ssrcs[index] = ssrc;
+  return true;
+}
+
+export function setSsrcRemoved(ssrc: Ssrc, isRemoved: boolean) {
+  ssrc.isRemoved = isRemoved;
+  // A reopened section has to be closed and agreed on again before its place may be taken
+  if (!isRemoved) {
+    ssrc.isRejected = undefined;
+  }
+}
 
 export default (conference: Conference, isAnswer = false, isPresentation = false, isP2p = false) => {
   const lines: string[] = [];

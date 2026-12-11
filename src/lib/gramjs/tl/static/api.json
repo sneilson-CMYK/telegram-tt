@@ -419,6 +419,7 @@
     "phone.discardGroupCall",
     "phone.getGroupCall",
     "phone.getGroupParticipants",
+    "phone.checkGroupCall",
     "phone.editGroupCallParticipant",
     "phone.exportGroupCallInvite",
     "phone.toggleGroupCallStartSubscription",

@@ -3009,6 +3009,9 @@ export interface ActionPayloads {
   createGroupCallInviteLink: WithTabId | undefined;
 
   loadMoreGroupCallParticipants: undefined;
+  loadChatCallFlags: {
+    chatIds: string[];
+  };
   connectToActiveGroupCall: WithTabId | undefined;
 
   requestCall: {

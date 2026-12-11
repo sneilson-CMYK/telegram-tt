@@ -4396,3 +4396,39 @@ export async function ensureIsSuperGroup<T extends GlobalState>(
 
   return newChat;
 }
+
+addActionHandler('loadChatCallFlags', async (global, actions, payload): Promise<void> => {
+  const chats = payload.chatIds.map((id) => selectChat(global, id))
+    .filter(Boolean)
+    .filter((chat) => !chat.isRestricted && !chat.isNotJoined);
+  if (!chats.length) return;
+
+  // The received chat records update the chats on their own, as any received record does
+  const flags = await callApi('fetchChatCallFlags', { chats });
+
+  // TEMP DEBUG (missing video chat marks): which of the chats had outdated flags
+  const debugOutdated = (flags || []).flatMap((fresh) => {
+    const stored = chats.find(({ id }) => id === fresh.id);
+    if (!stored || fresh.isMin) return [];
+
+    const isOutdated = Boolean(stored.isCallActive) !== Boolean(fresh.isCallActive)
+      || Boolean(stored.isCallNotEmpty) !== Boolean(fresh.isCallNotEmpty);
+    return isOutdated ? [[
+      fresh.id.slice(-4), Number(Boolean(stored.isCallActive)), Number(Boolean(stored.isCallNotEmpty)),
+      Number(Boolean(fresh.isCallActive)), Number(Boolean(fresh.isCallNotEmpty)),
+    ]] : [];
+  });
+  fetch('http://127.0.0.1:8799/', {
+    method: 'POST',
+    mode: 'no-cors',
+    body: JSON.stringify({
+      at: Date.now(),
+      kind: 'callFlags',
+      asked: chats.length,
+      returned: flags?.length,
+      live: flags?.filter(({ isCallActive, isCallNotEmpty }) => isCallActive && isCallNotEmpty).length,
+      // Each: chat id ending, stored active, stored not empty, fresh active, fresh not empty
+      outdated: debugOutdated,
+    }),
+  }).catch(() => undefined);
+});

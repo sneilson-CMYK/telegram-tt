@@ -2248,3 +2248,28 @@ export function setChannelMainProfileTab({ chat, tab }: { chat: ApiChat; tab: Ap
     shouldReturnTrue: true,
   });
 }
+
+// Asks for fresh records of the given groups and channels. What a record tells, such as whether a video chat is
+// running, is applied from the response like from any other one.
+export async function fetchChatCallFlags({ chats }: { chats: ApiChat[] }) {
+  const channels = chats.filter(({ id, accessHash }) => getEntityTypeById(id) === 'channel' && accessHash);
+  const groups = chats.filter(({ id }) => getEntityTypeById(id) === 'chat');
+
+  const [channelsResult, groupsResult] = await Promise.all([
+    channels.length ? invokeRequest(new GramJs.channels.GetChannels({
+      id: channels.map(({ id, accessHash }) => buildInputChannel(id, accessHash)),
+    }), { shouldIgnoreErrors: true }) : undefined,
+    groups.length ? invokeRequest(new GramJs.messages.GetChats({
+      id: groups.map(({ id }) => buildInputChat(id)),
+    }), { shouldIgnoreErrors: true }) : undefined,
+  ]);
+
+  return [...(channelsResult?.chats || []), ...(groupsResult?.chats || [])]
+    .map((chat) => buildApiChatFromPreview(chat))
+    .filter(Boolean)
+    .map(({
+      id, isMin, isCallActive, isCallNotEmpty,
+    }) => ({
+      id, isMin, isCallActive, isCallNotEmpty,
+    }));
+}

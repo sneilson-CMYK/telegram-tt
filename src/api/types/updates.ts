@@ -722,6 +722,7 @@ export type ApiUpdateServerTimeOffset = {
 export type ApiUpdateGroupCall = {
   '@type': 'updateGroupCall';
   call: ApiGroupCall;
+  chatId?: string;
 };
 
 export type ApiUpdateGroupCallChatId = {
@@ -766,6 +767,13 @@ export type ApiUpdateGroupCallConnectionState = {
   '@type': 'updateGroupCallConnectionState';
   connectionState: GroupCallConnectionState;
   isSpeakerDisabled?: boolean;
+};
+
+// Participants whose camera brings data, and those whose requested camera brings none
+export type ApiUpdateGroupCallVideoActivity = {
+  '@type': 'updateGroupCallVideoActivity';
+  activeUserIds: string[];
+  stalledUserIds: string[];
 };
 
 export type ApiUpdatePhoneCall = {
@@ -1096,6 +1104,7 @@ export type ApiUpdate = (
   ApiUpdateServerTimeOffset | ApiUpdateMessageReactions | ApiUpdateSavedReactionTags |
   ApiUpdateGroupCallParticipants | ApiUpdateGroupCallConnection | ApiUpdateGroupCall | ApiUpdateGroupCallStreams |
   ApiUpdateGroupCallConnectionState | ApiUpdateGroupCallLeavePresentation | ApiUpdateGroupCallChatId |
+  ApiUpdateGroupCallVideoActivity |
   ApiUpdatePendingJoinRequests | ApiUpdatePaymentStateCompleted |
   ApiUpdatePhoneCall | ApiUpdatePhoneCallSignalingData | ApiUpdatePhoneCallMediaState |
   ApiUpdatePhoneCallConnectionState | ApiUpdateBotMenuButton | ApiUpdateTranscribedAudio | ApiUpdateUserEmojiStatus |

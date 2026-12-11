@@ -3354,6 +3354,15 @@ export interface LangPair {
   'GroupCallContextPinCamera': undefined;
   'GroupCallContextUnpinCamera': undefined;
   'GroupCallScreenShareStop': undefined;
+  'GroupCallChat': undefined;
+  'GroupCallParticipants': undefined;
+  'GroupCallViewSpeaker': undefined;
+  'GroupCallViewGallery': undefined;
+  'GroupCallGallery': undefined;
+  'GroupCallGalleryHidden': undefined;
+  'GroupCallPopOut': undefined;
+  'GroupCallPopOutGallery': undefined;
+  'GroupCallDock': undefined;
   'GroupInviteBadLink': undefined;
   'InfoUserTitle': undefined;
   'LaunchExeDontAsk': undefined;
@@ -6548,6 +6557,9 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'Voice': {
     'count': V;
   };
+  'GroupCallCamerasNotSending': {
+    'count': V;
+  };
   'SeenByUsers': {
     'count': V;
   };
@@ -8252,6 +8264,7 @@ export interface LangPluralKeyGroups {
       | 'UserRestrictionsCanDoUsers'
       | 'Views'
       | 'Voice'
+      | 'GroupCallCamerasNotSending'
       | 'SeenByUsers'
       | 'PageTitleNotifications';
     variables: 'count';

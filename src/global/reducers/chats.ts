@@ -266,6 +266,16 @@ export function addChats<T extends GlobalState>(global: T, newById: Record<strin
 
     if (existingChat && !existingChat.isMin && !membersCountChanged
       && (newChat.isMin || existingChat.accessHash === newChat.accessHash)) {
+      // Chat objects are the only source of call flags for chats whose call is not loaded
+      if (!newChat.isMin && checkHasCallChanged(existingChat, newChat)) {
+        acc[id] = {
+          ...existingChat,
+          isCallActive: newChat.isCallActive,
+          isCallNotEmpty: newChat.isCallNotEmpty,
+        };
+        isUpdated = true;
+      }
+
       return acc;
     }
 
@@ -290,6 +300,11 @@ export function addChats<T extends GlobalState>(global: T, newById: Record<strin
   });
 
   return global;
+}
+
+function checkHasCallChanged(chat: ApiChat, newChat: ApiChat) {
+  return Boolean(chat.isCallActive) !== Boolean(newChat.isCallActive)
+    || Boolean(chat.isCallNotEmpty) !== Boolean(newChat.isCallNotEmpty);
 }
 
 // @optimization Don't spread/unspread global for each element, do it in a batch

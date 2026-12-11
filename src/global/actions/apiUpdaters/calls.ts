@@ -6,7 +6,7 @@ import { omit } from '../../../util/iteratees';
 import { notifyAboutCall } from '../../../util/notifications';
 import { onTickEnd } from '../../../util/schedulers';
 import { callApi } from '../../../api/gramjs';
-import { addActionHandler, getGlobal } from '../../index';
+import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { updateChat, updateChatFullInfo } from '../../reducers';
 import { removeGroupCall, updateGroupCall, updateGroupCallParticipant } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
@@ -17,29 +17,33 @@ import { checkNavigatorUserMediaPermissions, initializeSounds } from '../ui/call
 addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
   switch (update['@type']) {
     case 'updateGroupCall': {
-      if (update.call.connectionState === 'discarded') {
-        if (global.groupCalls.activeGroupCallId) {
-          if ('leaveGroupCall' in actions) actions.leaveGroupCall({ shouldRemove: true, tabId: getCurrentTabId() });
-          return undefined;
-        } else {
-          return removeGroupCall(global, update.call.id);
-        }
-      }
-
-      const groupCall = selectGroupCall(global, update.call.id);
-      const chatId = groupCall?.chatId;
+      const { call } = update;
+      const isDiscarded = call.connectionState === 'discarded';
+      const chatId = update.chatId || selectGroupCall(global, call.id)?.chatId;
       if (chatId) {
         global = updateChat(global, chatId, {
-          isCallNotEmpty: (groupCall.participantsCount > 0 || Boolean(groupCall.participants?.length)),
-        });
+          isCallActive: !isDiscarded,
+          isCallNotEmpty: !isDiscarded && call.participantsCount > 0,
+        }, true);
+      }
+
+      if (isDiscarded) {
+        if (call.id !== global.groupCalls.activeGroupCallId) {
+          return removeGroupCall(global, call.id);
+        }
+
+        // Leaving updates the global state on its own, so the chat flags are saved first
+        setGlobal(global);
+        if ('leaveGroupCall' in actions) actions.leaveGroupCall({ shouldRemove: true, tabId: getCurrentTabId() });
+        return undefined;
       }
 
       return updateGroupCall(
         global,
-        update.call.id,
-        omit(update.call, ['connectionState']),
+        call.id,
+        omit(call, ['connectionState']),
         undefined,
-        update.call.participantsCount,
+        call.participantsCount,
       );
     }
     case 'updateGroupCallChatId': {
@@ -72,10 +76,14 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
       const groupCall = selectGroupCall(global, groupCallId);
       const chatId = groupCall?.chatId;
-      if (chatId) {
+      const hasPresentParticipant = participants.some(({ isLeft }) => !isLeft);
+      // The local participants count is not reliable for a call that is not joined, so it never marks the call
+      // as empty. Someone present always means an active call that is not empty.
+      if (chatId && hasPresentParticipant) {
         global = updateChat(global, chatId, {
-          isCallNotEmpty: (groupCall.participantsCount > 0 || Boolean(groupCall.participants?.length)),
-        });
+          isCallActive: true,
+          isCallNotEmpty: true,
+        }, true);
       }
       return global;
     }

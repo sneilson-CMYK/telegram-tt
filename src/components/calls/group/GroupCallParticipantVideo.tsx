@@ -11,11 +11,10 @@ import { GROUP_CALL_DEFAULT_VOLUME } from '../../../config';
 import fastBlur from '../../../lib/fastBlur';
 import { requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { getUserStreams, THRESHOLD } from '../../../lib/vibecalls';
+import { debugCallCount } from '../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
 import { selectChat, selectUser } from '../../../global/selectors';
-import { animate } from '../../../util/animation';
 import { IS_CANVAS_FILTER_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
-import { fastRaf } from '../../../util/schedulers';
 import formatGroupCallVolume from './helpers/formatGroupCallVolume';
 
 import useInterval from '../../../hooks/schedulers/useInterval';
@@ -34,14 +33,21 @@ import styles from './GroupCallParticipantVideo.module.scss';
 const BLUR_RADIUS = 2;
 const BLUR_ITERATIONS = 2;
 const VIDEO_FALLBACK_UPDATE_INTERVAL = 1000;
+const THUMBNAIL_UPDATE_INTERVAL = 500;
+const COMPACT_MAX_WIDTH = 160;
 
 type OwnProps = {
   layout: VideoLayout;
-  setPinned: (participant?: VideoParticipant) => void;
-  pinnedVideo: VideoParticipant | undefined;
+  isPinned: boolean;
   canPin: boolean;
+  canChat: boolean;
+  canMagnify: boolean;
   participant: TypeGroupCallParticipant;
   className?: string;
+  onTogglePin: (video: VideoParticipant) => void;
+  onOpenChat: (peerId: string) => void;
+  onMagnify: (video: VideoParticipant, element: HTMLElement) => void;
+  onAspectRatioChange: (video: VideoParticipant, aspectRatio: number) => void;
 };
 
 type StateProps = {
@@ -51,13 +57,18 @@ type StateProps = {
 
 const GroupCallParticipantVideo = ({
   layout,
-  pinnedVideo,
-  setPinned,
+  isPinned,
   canPin,
+  canChat,
+  canMagnify,
   className,
   participant,
   user,
   chat,
+  onTogglePin,
+  onOpenChat,
+  onMagnify,
+  onAspectRatioChange,
 }: OwnProps & StateProps) => {
   const lang = useLang();
 
@@ -72,7 +83,6 @@ const GroupCallParticipantVideo = ({
   const {
     isSelf, isMutedByMe, isMuted,
   } = participant;
-  const isPinned = pinnedVideo?.id === participant.id && pinnedVideo?.type === type;
   const isSpeaking = (participant.amplitude || 0) > THRESHOLD;
   const isRaiseHand = Boolean(participant.raiseHandRating);
   const shouldFlipVideo = type === 'video' && participant.isSelf;
@@ -137,7 +147,32 @@ const GroupCallParticipantVideo = ({
   }, [handleInactive, stream]);
 
   useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !stream) return undefined;
+
+    const reportAspectRatio = () => {
+      if (!video.videoWidth || !video.videoHeight) return;
+      onAspectRatioChange({ id: participant.id, type }, video.videoWidth / video.videoHeight);
+    };
+
+    reportAspectRatio();
+    // Fires when the intrinsic video size changes, including the first decoded frame
+    video.addEventListener('resize', reportAspectRatio);
+    return () => {
+      video.removeEventListener('resize', reportAspectRatio);
+    };
+  }, [onAspectRatioChange, participant.id, stream, type]);
+
+  useEffect(() => {
     setIsHidden(false);
+  }, []);
+
+  // TEMP DEBUG
+  useEffect(() => {
+    debugCallCount('tileMount');
+    return () => {
+      debugCallCount('tileUnmount');
+    };
   }, []);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -155,8 +190,9 @@ const GroupCallParticipantVideo = ({
     const canvas = videoFallbackRef.current!;
 
     requestMutation(() => {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      // Setting a size allocates the canvas again, even when it is the same size
+      if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+      if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
       canvas.getContext('2d')!.drawImage(video, 0, 0, canvas.width, canvas.height);
     });
   }, VIDEO_FALLBACK_UPDATE_INTERVAL);
@@ -170,6 +206,7 @@ const GroupCallParticipantVideo = ({
     if (!ctx) return undefined;
 
     let isDrawing = true;
+    let intervalId: number | undefined;
     requestMutation(() => {
       if (!isDrawing) return;
       thumbnail.width = 16;
@@ -188,11 +225,17 @@ const GroupCallParticipantVideo = ({
         return true;
       };
 
-      animate(draw, fastRaf);
+      // The blurred backdrop only shows beside the video, so it follows the video a few times a second.
+      // Copying a frame from every video on every screen refresh loads the graphics hardware for nothing.
+      draw();
+      intervalId = window.setInterval(() => {
+        requestMutation(draw);
+      }, THUMBNAIL_UPDATE_INTERVAL);
     });
 
     return () => {
       isDrawing = false;
+      window.clearInterval(intervalId);
     };
   }, [stream]);
 
@@ -225,11 +268,19 @@ const GroupCallParticipantVideo = ({
   );
 
   const handleClickPin = useCallback(() => {
-    setPinned(!isPinned ? {
+    onTogglePin({
       id: user?.id || chat!.id,
       type,
-    } : undefined);
-  }, [chat, isPinned, setPinned, type, user?.id]);
+    });
+  }, [chat, onTogglePin, type, user?.id]);
+
+  const handleClickChat = useLastCallback(() => {
+    onOpenChat(participant.id);
+  });
+
+  const handleClickMagnify = useLastCallback(() => {
+    onMagnify({ id: participant.id, type }, ref.current!);
+  });
 
   return (
     <div
@@ -238,7 +289,7 @@ const GroupCallParticipantVideo = ({
         (isHidden || isRemoved) && styles.hidden,
         noAnimate && styles.noAnimate,
         className,
-        isPinned && styles.pinned,
+        width < COMPACT_MAX_WIDTH && styles.compact,
       )}
       style={`--x: ${currentX}px; --y: ${currentY}px; --width: ${currentWidth}px; --height: ${currentHeight}px;`}
       ref={ref}
@@ -275,18 +326,44 @@ const GroupCallParticipantVideo = ({
             ref={thumbnailRef}
           />
         </div>
-        {canPin && (
-          <Button
-            round
-            size="smaller"
-            ripple
-            color="translucent"
-            className={styles.pinButton}
-            ariaLabel={lang(isPinned ? 'GroupCallContextUnpinCamera' : 'GroupCallContextPinCamera')}
-            onClick={handleClickPin}
-            iconName={isPinned ? 'unpin' : 'pin'}
-          />
-        )}
+        <div className={styles.buttons}>
+          {canChat && (
+            <Button
+              round
+              size="smaller"
+              ripple
+              color="translucent"
+              className={styles.button}
+              ariaLabel={lang('SendMessage')}
+              onClick={handleClickChat}
+              iconName="message"
+            />
+          )}
+          {canMagnify && (
+            <Button
+              round
+              size="smaller"
+              ripple
+              color="translucent"
+              className={styles.button}
+              ariaLabel={lang('MediaZoomIn')}
+              onClick={handleClickMagnify}
+              iconName="zoom-in"
+            />
+          )}
+          {canPin && (
+            <Button
+              round
+              size="smaller"
+              ripple
+              color="translucent"
+              className={styles.button}
+              ariaLabel={lang(isPinned ? 'GroupCallContextUnpinCamera' : 'GroupCallContextPinCamera')}
+              onClick={handleClickPin}
+              iconName={isPinned ? 'unpin' : 'pin'}
+            />
+          )}
+        </div>
         <div className={styles.bottomPanel}>
           <div className={styles.info}>
             <FullNameTitle peer={user || chat!} className={styles.name} />

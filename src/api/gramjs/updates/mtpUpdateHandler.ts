@@ -1077,9 +1077,12 @@ export function updater(update: Update) {
   } else if (update instanceof GramJs.UpdateSavedGifs) {
     sendApiUpdate({ '@type': 'updateSavedGifs' });
   } else if (update instanceof GramJs.UpdateGroupCall) {
+    const { peer, liveStory } = update;
     sendApiUpdate({
       '@type': 'updateGroupCall',
       call: buildApiGroupCall(update.call),
+      // Only a group or a channel has a call of its own. The peer of a live story is the one streaming.
+      chatId: peer && !(peer instanceof GramJs.PeerUser) && !liveStory ? getApiChatIdFromMtpPeer(peer) : undefined,
     });
   } else if (update instanceof GramJs.UpdateGroupCallConnection) {
     sendApiUpdate({

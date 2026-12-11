@@ -20,7 +20,7 @@ import {
 import { deepDiff } from '../deepDiff';
 import { deepMerge } from '../deepMerge';
 import { getCurrentTabId, subscribeToTokenDied } from '../establishMultitabRole';
-import { omit } from '../iteratees';
+import { isLiteralObject, omit } from '../iteratees';
 import { DATA_BROADCAST_CHANNEL_NAME, MULTITAB_STORAGE_KEY } from '../multiaccount';
 
 type BroadcastChannelRefreshLangpack = {
@@ -203,6 +203,41 @@ export function subscribeToMultitabBroadcastChannel() {
   channel.addEventListener('message', handleMessage);
 }
 
+// A diff carries only what changed. Merged into a tab that does not have the changed record, for example because this
+// tab has already dropped that message from memory, it would leave a fragment: a message without content or a user
+// without an id, which breaks whatever reads it. A record that is new to a tab comes whole, with its id, so an entry
+// that is missing here and comes without an id is such a fragment and is left out.
+function omitRecordFragments(global: GlobalState, diff: AnyLiteral) {
+  if (!isLiteralObject(diff)) return;
+
+  omitMissingRecordFragments(diff.users?.byId, global.users?.byId);
+  omitMissingRecordFragments(diff.chats?.byId, global.chats?.byId);
+  omitMissingRecordFragments(diff.groupCalls?.byId, global.groupCalls?.byId);
+  omitMissingRecordFragments(diff.byTabId, global.byTabId);
+
+  const messagesDiff = diff.messages?.byChatId;
+  if (!isLiteralObject(messagesDiff)) return;
+
+  Object.entries(messagesDiff).forEach(([chatId, chatDiff]) => {
+    if (!isLiteralObject(chatDiff)) return;
+
+    const current = global.messages?.byChatId[chatId];
+    omitMissingRecordFragments(chatDiff.byId, current?.byId);
+    omitMissingRecordFragments(chatDiff.ephemeralById, current?.ephemeralById);
+  });
+}
+
+function omitMissingRecordFragments(entriesDiff: unknown, current: AnyLiteral | undefined) {
+  if (!isLiteralObject(entriesDiff)) return;
+
+  Object.keys(entriesDiff).forEach((key) => {
+    const entryDiff = entriesDiff[key];
+    if (isLiteralObject(entryDiff) && !('id' in entryDiff) && !entryDiff.__delete && !current?.[key]) {
+      delete entriesDiff[key];
+    }
+  });
+}
+
 export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
   if (!data) return;
 
@@ -222,6 +257,7 @@ export function handleMessage({ data }: { data: BroadcastChannelMessage }) {
       if (!isFirstGlobalResolved) return;
       const { diff } = data;
       const oldGlobal = getGlobal();
+      omitRecordFragments(oldGlobal, diff);
       const global = deepMerge(oldGlobal, diff);
 
       // @ts-ignore

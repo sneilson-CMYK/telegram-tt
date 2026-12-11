@@ -1,0 +1,81 @@
+.root {
+  position: absolute;
+}
+
+.floating {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  border: 0.0625rem solid var(--group-call-panel-header-border-color);
+  border-radius: 0.625rem;
+
+  background: var(--group-call-panel-color);
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.6);
+}
+
+.hidden {
+  display: none;
+}
+
+// The window is moved by its header
+.header {
+  cursor: move;
+  user-select: none;
+
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.125rem;
+  align-items: center;
+
+  padding: 0.25rem 0.375rem 0.25rem 0.75rem;
+
+  background: var(--group-call-panel-header-border-color);
+}
+
+.title {
+  overflow: hidden;
+  flex: 1;
+
+  min-width: 0;
+
+  font-size: 0.875rem;
+  font-weight: var(--font-weight-medium);
+  line-height: 1.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headerButton {
+  flex-shrink: 0;
+  color: var(--color-text) !important;
+}
+
+// The window is resized by its corner
+.resizeHandle {
+  cursor: nwse-resize;
+
+  position: absolute;
+  z-index: 4;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+
+  width: 1rem;
+  height: 1rem;
+
+  &::after {
+    content: '';
+
+    position: absolute;
+    inset-block-end: 0.1875rem;
+    inset-inline-end: 0.1875rem;
+
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-right: 0.125rem solid var(--color-text-secondary);
+    border-bottom: 0.125rem solid var(--color-text-secondary);
+    border-bottom-right-radius: 0.1875rem;
+
+    opacity: 0.7;
+  }
+}

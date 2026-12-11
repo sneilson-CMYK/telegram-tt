@@ -1,38 +1,53 @@
 import '../../../global/actions/calls';
 
 import {
-  memo, useEffect, useMemo, useRef, useState,
+  memo, useCallback, useEffect, useMemo, useRef, useState,
 } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
+import type { GlobalState } from '../../../global/types';
 import type {
   GroupCallConnectionState, GroupCallParticipant as TypeGroupCallParticipant,
 } from '../../../lib/vibecalls';
-import type { VideoParticipant } from './hooks/useGroupCallVideoLayout';
+import type { IconName } from '../../../types/icons';
+import type { CallPanelPlace } from './helpers/callLayoutPrefs';
+import type {
+  VideoGalleryMode, VideoLayout, VideoParticipant, VideoSplit,
+} from './hooks/useGroupCallVideoLayout';
+import { MAIN_THREAD_ID } from '../../../api/types';
 
-import { IS_SCREENSHARE_SUPPORTED } from '../../../lib/vibecalls';
-import { selectChat, selectTabState } from '../../../global/selectors';
+import { getUserStreams, IS_SCREENSHARE_SUPPORTED, THRESHOLD } from '../../../lib/vibecalls';
+import { debugCallCount, debugSetCallUiInfo } from '../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
+import { selectChat, selectChatLastMessageId, selectTabState } from '../../../global/selectors';
 import {
   selectCanInviteToActiveGroupCall,
   selectGroupCall,
   selectGroupCallParticipant,
   selectIsAdminInActiveGroupCall,
 } from '../../../global/selectors/calls';
+import { selectThreadReadState } from '../../../global/selectors/threads';
 import buildClassName from '../../../util/buildClassName';
 import { compact } from '../../../util/iteratees';
+import { getCallLayoutPrefs, updateCallLayoutPrefs } from './helpers/callLayoutPrefs';
 
+import { useShallowSelector } from '../../../hooks/data/useSelector';
 import useAppLayout from '../../../hooks/useAppLayout';
 import useFlag from '../../../hooks/useFlag';
 import { useIntersectionObserver, useIsIntersecting } from '../../../hooks/useIntersectionObserver';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import { useFullscreenStatus } from '../../../hooks/window/useFullscreen';
-import useGroupCallVideoLayout from './hooks/useGroupCallVideoLayout';
+import useGalleryAutoScroll from './hooks/useGalleryAutoScroll';
+import useGroupCallVideoLayout, { buildVideoKey, isSameVideo } from './hooks/useGroupCallVideoLayout';
 
 import Button from '../../ui/Button';
 import Checkbox from '../../ui/Checkbox';
 import FloatingActionButton from '../../ui/FloatingActionButton';
 import Modal from '../../ui/Modal';
+import TabList from '../../ui/TabList';
+import GroupCallChat from './GroupCallChat';
+import GroupCallFloatingWindow from './GroupCallFloatingWindow';
+import GroupCallMagnifiedVideo from './GroupCallMagnifiedVideo';
 import GroupCallParticipantList from './GroupCallParticipantList';
 import GroupCallParticipantVideo from './GroupCallParticipantVideo';
 import MicrophoneButton from './MicrophoneButton';
@@ -40,6 +55,22 @@ import MicrophoneButton from './MicrophoneButton';
 import styles from './GroupCall.module.scss';
 
 const INTERSECTION_THROTTLE = 200;
+const ASPECT_RATIO_TOLERANCE = 0.03;
+const PARTICIPANTS_TAB_INDEX = 0;
+const CHAT_TAB_INDEX = 1;
+// The speaker view keeps showing a speaker for at least this long after they stop talking
+const SPEAKER_HOLD_DURATION = 2000;
+// How large the floating windows are until they are resized
+const PARTICIPANTS_WINDOW_WIDTH = 280;
+const PARTICIPANTS_WINDOW_HEIGHT = 420;
+const CHAT_WINDOW_WIDTH = 360;
+const CHAT_WINDOW_HEIGHT = 480;
+const CHAT_WINDOW_MIN_WIDTH = 260;
+const CHAT_WINDOW_MIN_HEIGHT = 240;
+const GALLERY_WINDOW_WIDTH = 520;
+const GALLERY_WINDOW_HEIGHT = 340;
+// The participants and the chat start one above the other
+const PANEL_WINDOW_MAX_HEIGHT_SHARE = 0.49;
 
 export type OwnProps = {
   groupCallId: string;
@@ -70,6 +101,8 @@ const GroupCall = ({
   const {
     toggleGroupCallVideo,
     toggleGroupCallPresentation,
+    toggleGroupCallMute,
+    requestToSpeak,
     leaveGroupCall,
     toggleGroupCallPanel,
     connectToActiveGroupCall,
@@ -81,6 +114,7 @@ const GroupCall = ({
   const containerRef = useRef<HTMLDivElement>();
 
   const primaryVideoContainerRef = useRef<HTMLDivElement>();
+  const gridVideoContainerRef = useRef<HTMLDivElement>();
   const secondaryVideoContainerRef = useRef<HTMLDivElement>();
 
   const panelScrollTriggerRef = useRef<HTMLDivElement>();
@@ -101,31 +135,78 @@ const GroupCall = ({
 
   const [isFullscreen, openFullscreen, closeFullscreen] = useFlag();
   const [isSidebarOpen, openSidebar, closeSidebar] = useFlag(true);
+  const [isSpeakerView, enableSpeakerView, disableSpeakerView] = useFlag();
   const isLandscapeLayout = Boolean(isFullscreen && isLandscape);
   const isAppFullscreen = useFullscreenStatus();
 
   const firstPresentation = useMemo(() => {
     return Object.values(participants).find(({ presentation }) => presentation);
   }, [participants]);
-  const videoParticipants = useMemo(() => Object.values(participants)
-    .filter(({ video, presentation }) => video || presentation)
-    .flatMap(({ id, video, presentation }) => compact([
-      video ? {
-        id,
-        type: 'video' as const,
-      } : undefined,
-      presentation ? {
-        id,
-        type: 'screen' as const,
-      } : undefined,
-    ])),
-  [participants]);
+  const currentVideoParticipants = useMemo(() => {
+    const videos: VideoParticipant[] = Object.values(participants)
+      .filter(({ video, presentation }) => video || presentation)
+      .flatMap(({
+        id, isSelf, isVideoJoined, isVideoActive, video, presentation,
+      }) => compact([
+        // Someone else's camera gets a tile once data comes for it. Many participants are listed as broadcasting
+        // while their app sends nothing, and their tiles would stay empty.
+        video && (isSelf || (isVideoJoined && isVideoActive)) ? {
+          id,
+          type: 'video' as const,
+        } : undefined,
+        presentation ? {
+          id,
+          type: 'screen' as const,
+        } : undefined,
+      ]));
+
+    return videos;
+  }, [participants]);
+  // Participants update on every amplitude change. Keeping the same list until a video is added or removed
+  // spares the layout from being recalculated each time.
+  const videoParticipantsRef = useRef<VideoParticipant[]>(currentVideoParticipants);
+  if (
+    videoParticipantsRef.current.length !== currentVideoParticipants.length
+    || videoParticipantsRef.current.some((video, i) => !isSameVideo(video, currentVideoParticipants[i]))
+  ) {
+    videoParticipantsRef.current = currentVideoParticipants;
+  }
+  const videoParticipants = videoParticipantsRef.current;
   const hasVideoParticipants = videoParticipants.length > 0;
+  const stalledCamerasCount = useMemo(() => {
+    return Object.values(participants).filter(({
+      video, isSelf, isVideoJoined, isVideoStalled,
+    }) => video && !isSelf && isVideoJoined && isVideoStalled).length;
+  }, [participants]);
+  // The server's count runs behind in a busy call, and it never is less than the participants that are listed
+  const shownParticipantsCount = Math.max(participantsCount, Object.keys(participants).length);
+
+  // TEMP DEBUG
+  useEffect(() => {
+    const list = Object.values(participants);
+    debugSetCallUiInfo({
+      participants: list.length,
+      serverCount: participantsCount,
+      camerasWaiting: list.filter(({
+        video, isSelf, isVideoJoined, isVideoActive, isVideoStalled,
+      }) => video && !isSelf && isVideoJoined && !isVideoActive && !isVideoStalled).length,
+      camerasStalled: stalledCamerasCount,
+      withVideo: list.filter(({ video }) => video).length,
+      videoNotJoined: list.filter(({ video, isVideoJoined, isSelf }) => video && !isVideoJoined && !isSelf).length,
+      videoPaused: list.filter(({ video }) => video?.isPaused).length,
+      withPresentation: list.filter(({ presentation }) => presentation).length,
+      tiles: videoParticipants.length,
+      tilesWithoutStream: videoParticipants.filter(({ id, type }) => {
+        const streams = getUserStreams(id);
+        return !(type === 'video' ? streams?.video : streams?.presentation);
+      }).map(({ id }) => id.slice(-4)),
+    });
+  }, [participants, videoParticipants, participantsCount, stalledCamerasCount]);
 
   const groupCallTitle = title || lang('VoipGroupVoiceChat');
   const membersString = lang('Participants', {
-    count: lang.number(participantsCount),
-  }, { pluralValue: participantsCount });
+    count: lang.number(shownParticipantsCount),
+  }, { pluralValue: shownParticipantsCount });
 
   const [isConfirmLeaveModalOpen, openConfirmLeaveModal, closeConfirmLeaveModal] = useFlag();
   const [isEndGroupCallModal, setIsEndGroupCallModal] = useState(false);
@@ -156,6 +237,7 @@ const GroupCall = ({
 
     if (isFullscreen) {
       closeFullscreen();
+      setMagnifiedVideo(undefined);
     } else {
       openFullscreen();
     }
@@ -179,6 +261,23 @@ const GroupCall = ({
 
   const handleClickVideo = useLastCallback(() => {
     toggleGroupCallVideo();
+  });
+
+  const handleToggleMute = useLastCallback(() => {
+    if (canRequestToSpeak) {
+      requestToSpeak();
+      return;
+    }
+
+    toggleGroupCallMute();
+  });
+
+  const handleToggleView = useLastCallback(() => {
+    if (isSpeakerView) {
+      disableSpeakerView();
+    } else {
+      enableSpeakerView();
+    }
   });
 
   useEffect(() => {
@@ -209,21 +308,332 @@ const GroupCall = ({
 
   const canPinVideo = videoParticipants.length > 1 && !isMobile;
   const isLandscapeWithVideos = isLandscapeLayout && hasVideoParticipants;
-  const [pinnedVideo, setPinnedVideo] = useState<VideoParticipant | undefined>(undefined);
+
+  // TEMP DEBUG: how often the whole video area or the window is taken down and put back
+  useEffect(() => {
+    debugCallCount(isLandscapeWithVideos ? 'videoAreaShown' : 'videoAreaHidden');
+  }, [isLandscapeWithVideos]);
+  useEffect(() => {
+    debugCallCount(isOpen ? 'windowOpened' : 'windowClosed');
+  }, [isOpen]);
+  useEffect(() => {
+    debugCallCount('callWindowMount');
+    return () => {
+      debugCallCount('callWindowUnmount');
+    };
+  }, []);
+  const canMagnifyVideo = isLandscapeLayout && videoParticipants.length > 1;
+  const [activePanelTab, setActivePanelTab] = useState(PARTICIPANTS_TAB_INDEX);
+  const [chatPeerId, setChatPeerId] = useState<string | undefined>();
+
+  // The participants, the chat and the gallery of videos each sit in their place or float as a window of their own
+  const [participantsPlace, setParticipantsPlace] = useState<CallPanelPlace>(
+    () => getCallLayoutPrefs().participantsPlace || 'docked',
+  );
+  const [chatPlace, setChatPlace] = useState<CallPanelPlace>(() => getCallLayoutPrefs().chatPlace || 'docked');
+  const [galleryPlace, setGalleryPlace] = useState<CallPanelPlace>(
+    () => getCallLayoutPrefs().galleryPlace || 'docked',
+  );
+  const [isParticipantsWindowOpen, openParticipantsWindow, closeParticipantsWindow] = useFlag(
+    getCallLayoutPrefs().isParticipantsWindowOpen ?? true,
+  );
+  const [isChatWindowOpen, openChatWindow, closeChatWindow] = useFlag(getCallLayoutPrefs().isChatWindowOpen);
+  // Every call starts with its gallery shown
+  const [isGalleryShown, showGallery, hideGallery] = useFlag(true);
+
+  useEffect(() => {
+    updateCallLayoutPrefs({
+      participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen,
+    });
+  }, [participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen]);
+
+  // The windows only float over the videos
+  const isParticipantsFloating = isLandscapeWithVideos && participantsPlace === 'floating';
+  const isChatFloating = isLandscapeWithVideos && chatPlace === 'floating';
+  const isGalleryFloating = isLandscapeWithVideos && galleryPlace === 'floating';
+  const galleryMode: VideoGalleryMode = !isGalleryShown ? 'hidden' : isGalleryFloating ? 'floating' : 'docked';
+
+  // The side panel shows what has not left it
+  const dockedTab = isParticipantsFloating
+    ? (isChatFloating ? undefined : CHAT_TAB_INDEX)
+    : (isChatFloating ? PARTICIPANTS_TAB_INDEX : activePanelTab);
+  const hasPanelTabs = isLandscapeWithVideos && !isParticipantsFloating && !isChatFloating;
+  const isSidePanelShown = isSidebarOpen && dockedTab !== undefined;
+  const isChatShown = isLandscapeWithVideos && dockedTab === CHAT_TAB_INDEX;
+  // Whether each is in sight, wherever it is
+  const isParticipantsShown = isParticipantsFloating
+    ? isParticipantsWindowOpen : (isSidePanelShown && dockedTab === PARTICIPANTS_TAB_INDEX);
+  const isChatPanelShown = isChatFloating ? isChatWindowOpen : (isSidePanelShown && dockedTab === CHAT_TAB_INDEX);
+
+  // Joining the IDs keeps the list stable while participants update on every amplitude change
+  const chatParticipants = Object.values(participants).filter(({ isUser, isSelf }) => isUser && !isSelf);
+  const chatPeerIdsKey = chatParticipants.map(({ id }) => id).join(',');
+  const chatPeerIds = useMemo(() => (chatPeerIdsKey ? chatPeerIdsKey.split(',') : []), [chatPeerIdsKey]);
+  const chatCameraPeerIdsKey = chatParticipants.filter(({ video }) => video).map(({ id }) => id).join(',');
+  const chatCameraPeerIds = useMemo(() => {
+    return new Set(chatCameraPeerIdsKey ? chatCameraPeerIdsKey.split(',') : []);
+  }, [chatCameraPeerIdsKey]);
+  const selectUnreadCounts = useCallback((global: GlobalState) => {
+    const counts: Record<string, number> = {};
+    chatPeerIds.forEach((id) => {
+      counts[id] = selectThreadReadState(global, id, MAIN_THREAD_ID)?.unreadCount || 0;
+    });
+    return counts;
+  }, [chatPeerIds]);
+  const chatUnreadCounts = useShallowSelector(selectUnreadCounts);
+  // Whether there is a conversation with each participant
+  const selectPeersWithMessages = useCallback((global: GlobalState) => {
+    const peersWithMessages: Record<string, boolean> = {};
+    chatPeerIds.forEach((id) => {
+      peersWithMessages[id] = Boolean(selectChatLastMessageId(global, id));
+    });
+    return peersWithMessages;
+  }, [chatPeerIds]);
+  const chatPeersWithMessages = useShallowSelector(selectPeersWithMessages);
+  const chatUnreadTotal = useMemo(() => {
+    return Object.values(chatUnreadCounts).reduce((total, count) => total + count, 0);
+  }, [chatUnreadCounts]);
+
+  const panelTabs = useMemo(() => [
+    { title: lang('GroupMembers') },
+    {
+      title: (
+        <span>
+          {lang('GroupCallChat')}
+          {Boolean(chatUnreadTotal) && <span className={styles.panelTabBadge}>{lang.number(chatUnreadTotal)}</span>}
+        </span>
+      ),
+    },
+  ], [lang, chatUnreadTotal]);
+  const [pinnedVideos, setPinnedVideos] = useState<VideoParticipant[]>([]);
+  const pinnedVideoKeys = useMemo(() => {
+    return new Set(pinnedVideos.map(({ id, type }) => buildVideoKey(id, type)));
+  }, [pinnedVideos]);
+  // In the speaker view the stage follows whoever talks, unless videos are pinned
+  const [speakerId, setSpeakerId] = useState<string | undefined>();
+  const speakerSwitchTimeRef = useRef(0);
+  const speakingCameraIdsKey = videoParticipants
+    .filter(({ id, type }) => type === 'video' && checkIsSpeaking(participants[id]))
+    .map(({ id }) => id)
+    .join(',');
+
+  // Picks the camera for the stage. Returns the time left to wait when the current speaker cannot be replaced yet.
+  const updateSpeaker = useLastCallback(() => {
+    const cameraIds = videoParticipants.filter(({ type }) => type === 'video').map(({ id }) => id);
+    // One's own camera only takes the stage when nobody else has one
+    const otherCameraIds = cameraIds.filter((id) => !participants[id]?.isSelf);
+    const speakingId = otherCameraIds.find((id) => id !== speakerId && checkIsSpeaking(participants[id]));
+    const switchSpeaker = (id?: string) => {
+      speakerSwitchTimeRef.current = Date.now();
+      setSpeakerId(id);
+    };
+
+    if (speakerId === undefined || !cameraIds.includes(speakerId)) {
+      switchSpeaker(speakingId ?? otherCameraIds[0] ?? cameraIds[0]);
+      return undefined;
+    }
+
+    if (!speakingId || checkIsSpeaking(participants[speakerId])) return undefined;
+
+    const timeLeft = SPEAKER_HOLD_DURATION - (Date.now() - speakerSwitchTimeRef.current);
+    if (timeLeft > 0) return timeLeft;
+
+    switchSpeaker(speakingId);
+    return undefined;
+  });
+
+  useEffect(() => {
+    if (!isSpeakerView) return undefined;
+
+    const timeLeft = updateSpeaker();
+    if (timeLeft === undefined) return undefined;
+
+    const timeout = window.setTimeout(updateSpeaker, timeLeft);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [isSpeakerView, updateSpeaker, videoParticipants, speakingCameraIdsKey, speakerId]);
+
+  const stageVideos = useMemo<VideoParticipant[]>(() => {
+    if (pinnedVideos.length || !isSpeakerView || !speakerId) return pinnedVideos;
+
+    return [{ id: speakerId, type: 'video' }];
+  }, [pinnedVideos, isSpeakerView, speakerId]);
+
+  const [magnifiedVideo, setMagnifiedVideo] = useState<VideoParticipant | undefined>();
+  const [magnifiedVideoOriginStyle, setMagnifiedVideoOriginStyle] = useState<string | undefined>();
+  const [videoAspectRatios, setVideoAspectRatios] = useState<Record<string, number>>({});
+  const [videoSplit, setVideoSplit] = useState<VideoSplit | undefined>();
   const {
     videoLayout,
     panelOffset,
+    regions: videoRegions,
+    handleGridScroll,
   } = useGroupCallVideoLayout({
     primaryContainerRef: primaryVideoContainerRef,
+    gridContainerRef: gridVideoContainerRef,
     secondaryContainerRef: secondaryVideoContainerRef,
     videoParticipants,
     isLandscapeLayout,
-    pinnedVideo,
+    pinnedVideos: stageVideos,
+    magnifiedVideo,
+    videoAspectRatios,
+    split: videoSplit,
+    galleryMode,
   });
 
-  const handleSetPinnedVideo = useLastCallback((video: VideoParticipant | undefined) => {
-    setPinnedVideo(video);
-    if (video && !isFullscreen) {
+  // The gallery moves by itself while nobody touches it, except under a magnified video, which hides it
+  useGalleryAutoScroll(
+    gridVideoContainerRef,
+    !isOpen || !isLandscapeWithVideos || !isGalleryShown || Boolean(magnifiedVideo),
+  );
+
+  const handleSplitterMouseDown = useLastCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const container = primaryVideoContainerRef.current;
+    const { orientation } = videoRegions;
+    if (!container || !orientation) return;
+
+    e.preventDefault();
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      const ratio = orientation === 'bottom'
+        ? (rect.bottom - moveEvent.clientY) / rect.height
+        : (rect.right - moveEvent.clientX) / rect.width;
+      setVideoSplit({ orientation, ratio: Math.min(Math.max(ratio, 0), 1) });
+    };
+
+    const handleMouseUp = () => {
+      document.removeEventListener('mousemove', handleMouseMove);
+      document.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    document.addEventListener('mousemove', handleMouseMove);
+    document.addEventListener('mouseup', handleMouseUp);
+  });
+
+  const handleSplitterReset = useLastCallback(() => {
+    setVideoSplit(undefined);
+  });
+
+  const handleOpenChat = useLastCallback((peerId: string) => {
+    setChatPeerId(peerId);
+    if (isChatFloating) {
+      openChatWindow();
+      return;
+    }
+
+    setActivePanelTab(CHAT_TAB_INDEX);
+    openSidebar();
+  });
+
+  // A toolbar button opens the side panel on its tab, and closes the panel when that tab is already shown
+  const togglePanelTab = useLastCallback((tabIndex: number) => {
+    if (isSidebarOpen && dockedTab === tabIndex) {
+      closeSidebar();
+      return;
+    }
+
+    setActivePanelTab(tabIndex);
+    openSidebar();
+  });
+
+  const handleToggleParticipantsPanel = useLastCallback(() => {
+    if (!isParticipantsFloating) {
+      togglePanelTab(PARTICIPANTS_TAB_INDEX);
+    } else if (isParticipantsWindowOpen) {
+      closeParticipantsWindow();
+    } else {
+      openParticipantsWindow();
+    }
+  });
+
+  const handleToggleChatPanel = useLastCallback(() => {
+    if (!isChatFloating) {
+      togglePanelTab(CHAT_TAB_INDEX);
+    } else if (isChatWindowOpen) {
+      closeChatWindow();
+    } else {
+      openChatWindow();
+    }
+  });
+
+  // How much of the call window the side panel covers at the right. It is moved out of sight when closed.
+  const getSidePanelWidth = useLastCallback(() => {
+    const panel = panelRef.current;
+    const container = containerRef.current;
+    if (!panel || !container) return 0;
+
+    return Math.max(0, container.getBoundingClientRect().right - panel.getBoundingClientRect().left);
+  });
+
+  // Takes what the side panel shows out of it, into a window of its own
+  const handlePopOutPanel = useLastCallback(() => {
+    if (dockedTab === CHAT_TAB_INDEX) {
+      setChatPlace('floating');
+      openChatWindow();
+    } else {
+      setParticipantsPlace('floating');
+      openParticipantsWindow();
+    }
+  });
+
+  const handleDockParticipants = useLastCallback(() => {
+    setParticipantsPlace('docked');
+    setActivePanelTab(PARTICIPANTS_TAB_INDEX);
+    openSidebar();
+  });
+
+  const handleDockChat = useLastCallback(() => {
+    setChatPlace('docked');
+    setActivePanelTab(CHAT_TAB_INDEX);
+    openSidebar();
+  });
+
+  const handlePopOutGallery = useLastCallback(() => {
+    setGalleryPlace('floating');
+  });
+
+  const handleDockGallery = useLastCallback(() => {
+    setGalleryPlace('docked');
+  });
+
+  const handleHideGallery = useLastCallback(() => {
+    hideGallery();
+    // The magnified video may be one of those that stop coming
+    setMagnifiedVideo(undefined);
+  });
+
+  const handleToggleGallery = useLastCallback(() => {
+    if (isGalleryShown) {
+      handleHideGallery();
+    } else {
+      showGallery();
+    }
+  });
+
+  const handleVideoAspectRatioChange = useLastCallback(({ id, type }: VideoParticipant, aspectRatio: number) => {
+    const key = buildVideoKey(id, type);
+    setVideoAspectRatios((current) => {
+      const knownAspectRatio = current[key];
+      // Simulcast layers differ slightly in shape. Ignoring that keeps layer switches from triggering a new layout.
+      if (knownAspectRatio && Math.abs(aspectRatio / knownAspectRatio - 1) < ASPECT_RATIO_TOLERANCE) {
+        return current;
+      }
+
+      return { ...current, [key]: aspectRatio };
+    });
+  });
+
+  const handleTogglePinnedVideo = useLastCallback((video: VideoParticipant) => {
+    const isPinned = pinnedVideos.some((pinned) => isSameVideo(pinned, video));
+    if (isPinned) {
+      setPinnedVideos(pinnedVideos.filter((pinned) => !isSameVideo(pinned, video)));
+      return;
+    }
+
+    setPinnedVideos([...pinnedVideos, video]);
+    if (!isFullscreen) {
       openFullscreen();
     }
   });
@@ -231,20 +641,114 @@ const GroupCall = ({
   const handleOpenFirstPresentation = useLastCallback(() => {
     if (!firstPresentation) return;
 
-    setPinnedVideo({
-      id: firstPresentation.id,
-      type: 'screen',
-    });
+    const video: VideoParticipant = { id: firstPresentation.id, type: 'screen' };
+    if (pinnedVideos.some((pinned) => isSameVideo(pinned, video))) return;
+
+    setPinnedVideos([...pinnedVideos, video]);
   });
 
   useEffect(handleOpenFirstPresentation, [handleOpenFirstPresentation, Boolean(firstPresentation)]);
 
+  const handleMagnifyVideo = useLastCallback((video: VideoParticipant, element: HTMLElement) => {
+    const containerRect = primaryVideoContainerRef.current!.getBoundingClientRect();
+    const rect = element.getBoundingClientRect();
+
+    // The magnified video fits the container. Scaled down and shifted, its picture starts exactly over the tile.
+    const pictureHeight = Math.min(containerRect.height, containerRect.width * rect.height / rect.width);
+    const pictureWidth = pictureHeight * rect.width / rect.height;
+    const scale = rect.height / pictureHeight;
+    const x = rect.left - containerRect.left - scale * (containerRect.width - pictureWidth) / 2;
+    const y = rect.top - containerRect.top - scale * (containerRect.height - pictureHeight) / 2;
+
+    setMagnifiedVideoOriginStyle(`--origin-x: ${x}px; --origin-y: ${y}px; --origin-scale: ${scale};`);
+    setMagnifiedVideo(video);
+  });
+
+  const handleCloseMagnifiedVideo = useLastCallback(() => {
+    setMagnifiedVideo(undefined);
+  });
+
   useEffect(() => {
-    if (!pinnedVideo) return;
-    if (!videoParticipants.some((l) => l.type === pinnedVideo.type && l.id === pinnedVideo.id)) {
-      setPinnedVideo(undefined);
+    const activePinnedVideos = pinnedVideos.filter((pinned) => (
+      videoParticipants.some((video) => isSameVideo(pinned, video))
+    ));
+    if (activePinnedVideos.length !== pinnedVideos.length) {
+      setPinnedVideos(activePinnedVideos);
     }
-  }, [pinnedVideo, videoLayout, videoParticipants]);
+
+    if (magnifiedVideo && !videoParticipants.some((video) => isSameVideo(magnifiedVideo, video))) {
+      setMagnifiedVideo(undefined);
+    }
+  }, [pinnedVideos, magnifiedVideo, videoParticipants]);
+
+  function renderVideos(checkIsShown: (layout: VideoLayout) => boolean | undefined) {
+    return videoLayout.map((layout) => {
+      const participant = participants[layout.participantId];
+      const key = buildVideoKey(layout.participantId, layout.type);
+      if (!participant || !checkIsShown(layout)) {
+        return <div teactOrderKey={layout.orderKey} key={key} />;
+      }
+
+      return (
+        <GroupCallParticipantVideo
+          teactOrderKey={layout.orderKey}
+          key={key}
+          layout={layout}
+          canPin={canPinVideo}
+          canChat={isLandscapeWithVideos && Boolean(participant.isUser) && !participant.isSelf}
+          canMagnify={canMagnifyVideo}
+          isPinned={pinnedVideoKeys.has(key)}
+          participant={participant}
+          onTogglePin={handleTogglePinnedVideo}
+          onOpenChat={handleOpenChat}
+          onMagnify={handleMagnifyVideo}
+          onAspectRatioChange={handleVideoAspectRatioChange}
+        />
+      );
+    });
+  }
+
+  function renderChat() {
+    return (
+      <GroupCallChat
+        peerIds={chatPeerIds}
+        cameraPeerIds={chatCameraPeerIds}
+        unreadCounts={chatUnreadCounts}
+        peersWithMessages={chatPeersWithMessages}
+        selectedPeerId={chatPeerId}
+        onSelectPeer={setChatPeerId}
+      />
+    );
+  }
+
+  function renderToolbarButton({
+    iconName, label, badge, badgeClassName, className, isDisabled, onClick,
+  }: {
+    iconName: IconName;
+    label: string;
+    badge?: string;
+    badgeClassName?: string;
+    className?: string;
+    isDisabled?: boolean;
+    onClick: NoneToVoidFunction;
+  }) {
+    return (
+      <Button
+        color="translucent"
+        iconName={iconName}
+        iconAlignment="top"
+        noForcedUpperCase
+        className={buildClassName(styles.toolbarButton, className)}
+        disabled={isDisabled}
+        onClick={onClick}
+      >
+        <span className={styles.toolbarLabel}>{label}</span>
+        {badge !== undefined && (
+          <span className={buildClassName(styles.toolbarBadge, badgeClassName)}>{badge}</span>
+        )}
+      </Button>
+    );
+  }
 
   return (
     <Modal
@@ -257,7 +761,8 @@ const GroupCall = ({
         isLandscapeLayout && styles.landscape,
         !hasVideoParticipants && styles.noVideoParticipants,
         !isLandscapeLayout && styles.portrait,
-        !isSidebarOpen && isLandscapeWithVideos && styles.noSidebar,
+        !isSidePanelShown && isLandscapeWithVideos && styles.noSidebar,
+        isChatShown && styles.withChat,
       )}
       dialogRef={containerRef}
       onCloseAnimationEnd={handleCloseAnimationEnd}
@@ -281,23 +786,138 @@ const GroupCall = ({
               {title || lang('VoipGroupVoiceChat')}
             </h3>
 
-            {isLandscapeWithVideos && !isSidebarOpen && (
+            <div className={styles.videosHeaderActions}>
+              {isGalleryShown && !isGalleryFloating && (
+                <Button
+                  round
+                  size="tiny"
+                  color="translucent"
+                  className={styles.headerButton}
+                  ariaLabel={lang('GroupCallPopOutGallery')}
+                  iconName="open-in-new-tab"
+                  onClick={handlePopOutGallery}
+                />
+              )}
               <Button
-                round
-                size="smaller"
+                pill
+                fluid
+                size="tiny"
                 color="translucent"
-                className={buildClassName(styles.headerButton, styles.videosHeaderLastButton)}
-                onClick={handleToggleSidebar}
-                ariaLabel={lang('AccDescrExpandPanel')}
-                iconName="sidebar"
-              />
-            )}
+                className={styles.headerButton}
+                onClick={handleToggleView}
+              >
+                {lang(isSpeakerView ? 'GroupCallViewSpeaker' : 'GroupCallViewGallery')}
+              </Button>
+            </div>
           </div>
 
-          <div
-            className={styles.videosContent}
-            ref={primaryVideoContainerRef}
-          />
+          <div className={styles.videosContent} ref={primaryVideoContainerRef}>
+            <div className={styles.stageVideos} style={videoRegions.stageStyle} teactFastList>
+              {renderVideos(checkIsStageVideo)}
+            </div>
+            <GroupCallFloatingWindow
+              id="gallery"
+              title={lang('GroupCallGallery')}
+              isFloating={isGalleryFloating}
+              isHidden={!isGalleryShown}
+              dockedStyle={videoRegions.gridStyle}
+              defaultWidth={GALLERY_WINDOW_WIDTH}
+              defaultHeight={GALLERY_WINDOW_HEIGHT}
+              defaultCorner="bottomLeft"
+              className={isGalleryFloating ? styles.galleryWindow : undefined}
+              onDock={handleDockGallery}
+              onClose={handleHideGallery}
+            >
+              <div
+                className={buildClassName(styles.gridVideos, 'custom-scroll')}
+                ref={gridVideoContainerRef}
+                teactFastList
+                onScroll={handleGridScroll}
+              >
+                {renderVideos(checkIsGridVideo)}
+              </div>
+            </GroupCallFloatingWindow>
+            {!isGalleryShown && !stageVideos.length && (
+              <div className={styles.videosHint}>{lang('GroupCallGalleryHidden')}</div>
+            )}
+            {videoRegions.splitterStyle && (
+              <div
+                className={buildClassName(
+                  styles.videosSplitter,
+                  videoRegions.orientation === 'right' && styles.videosSplitterVertical,
+                )}
+                style={videoRegions.splitterStyle}
+                onMouseDown={handleSplitterMouseDown}
+                onDoubleClick={handleSplitterReset}
+              />
+            )}
+            <GroupCallMagnifiedVideo
+              participant={magnifiedVideo && participants[magnifiedVideo.id]}
+              type={magnifiedVideo?.type}
+              originStyle={magnifiedVideoOriginStyle}
+              onClose={handleCloseMagnifiedVideo}
+            />
+          </div>
+
+          <div className={styles.toolbar}>
+            <div className={styles.toolbarGroup}>
+              {renderToolbarButton({
+                iconName: 'microphone',
+                label: lang(hasAudioStream ? 'CallMuteAudio' : 'CallUnmuteAudio'),
+                className: !hasAudioStream ? styles.toolbarButtonOff : undefined,
+                isDisabled: isConnecting,
+                onClick: handleToggleMute,
+              })}
+              {renderToolbarButton({
+                iconName: hasVideo ? 'video' : 'video-stop',
+                label: lang(hasVideo ? 'CallStopVideo' : 'CallStartVideo'),
+                className: !hasVideo ? styles.toolbarButtonOff : undefined,
+                isDisabled: isConnecting,
+                onClick: handleClickVideo,
+              })}
+            </div>
+            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupCenter)}>
+              {renderToolbarButton({
+                iconName: 'group',
+                label: lang('GroupCallParticipants'),
+                badge: lang.number(shownParticipantsCount),
+                className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
+                onClick: handleToggleParticipantsPanel,
+              })}
+              {renderToolbarButton({
+                iconName: 'message',
+                label: lang('GroupCallChat'),
+                badge: chatUnreadTotal ? lang.number(chatUnreadTotal) : undefined,
+                badgeClassName: styles.toolbarBadgeUnread,
+                className: isChatPanelShown ? styles.toolbarButtonActive : undefined,
+                onClick: handleToggleChatPanel,
+              })}
+              {renderToolbarButton({
+                iconName: isGalleryShown ? 'eye' : 'eye-crossed',
+                label: lang('GroupCallGallery'),
+                className: isGalleryShown ? styles.toolbarButtonActive : undefined,
+                onClick: handleToggleGallery,
+              })}
+              {renderToolbarButton({
+                iconName: hasPresentation ? 'share-screen-stop' : 'share-screen',
+                label: lang(hasPresentation ? 'GroupCallScreenShareStop' : 'VoipChatStartScreenCapture'),
+                className: hasPresentation ? styles.toolbarButtonOff : styles.toolbarButtonShare,
+                isDisabled: isConnecting || !IS_SCREENSHARE_SUPPORTED,
+                onClick: handleToggleGroupCallPresentation,
+              })}
+            </div>
+            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupEnd)}>
+              <Button
+                fluid
+                size="smaller"
+                noForcedUpperCase
+                className={styles.leaveButton}
+                onClick={handleLeaveGroupCall}
+              >
+                {lang('VoipGroupLeave')}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -351,12 +971,20 @@ const GroupCall = ({
             )}
 
             <div className={styles.panelHeaderText}>
-              <h3 className={buildClassName(styles.title, isLandscapeWithVideos && styles.bigger)}>
-                {isLandscapeWithVideos ? membersString : groupCallTitle}
+              <h3 className={styles.title}>
+                {!isLandscapeWithVideos ? groupCallTitle : hasPanelTabs || !isChatShown
+                  ? membersString : lang('GroupCallChat')}
               </h3>
               {!isLandscapeWithVideos && (
                 <span className={styles.subtitle}>
                   {membersString}
+                </span>
+              )}
+              {isLandscapeWithVideos && stalledCamerasCount > 0 && (
+                <span className={styles.subtitle}>
+                  {lang('GroupCallCamerasNotSending', {
+                    count: lang.number(stalledCamerasCount),
+                  }, { pluralValue: stalledCamerasCount })}
                 </span>
               )}
             </div>
@@ -376,48 +1004,61 @@ const GroupCall = ({
                 iconName="add-user"
               />
             )}
+
+            {isLandscapeWithVideos && (
+              <Button
+                round
+                size="tiny"
+                color="translucent"
+                className={buildClassName(styles.lastButton, styles.headerButton)}
+                ariaLabel={lang('GroupCallPopOut')}
+                iconName="open-in-new-tab"
+                onClick={handlePopOutPanel}
+              />
+            )}
+
+            {hasPanelTabs && (
+              <TabList
+                tabs={panelTabs}
+                activeTab={activePanelTab}
+                className={styles.panelTabs}
+                tabClassName={styles.panelTab}
+                indicatorClassName={styles.panelTabsIndicator}
+                stretched
+                onSwitchTab={setActivePanelTab}
+              />
+            )}
           </div>
 
-          <div className={styles.participants}>
+          {isChatShown && renderChat()}
+
+          <div
+            className={buildClassName(
+              styles.participants,
+              (isChatShown || isParticipantsFloating) && styles.hidden,
+            )}
+          >
+            {/* Stays here even when the list floats: the video layout keeps measuring this element */}
             <div
               className={styles.participantVideos}
               ref={secondaryVideoContainerRef}
               style={`height: ${panelOffset}px;`}
+              teactFastList
             >
-              {videoLayout.map((layout) => {
-                const participant = participants[layout.participantId];
-                if (!layout.isRemounted || !participant) {
-                  return (
-                    <div
-                      teactOrderKey={layout.orderKey}
-                      key={`${layout.participantId}_${layout.type}`}
-                    />
-                  );
-                }
-
-                return (
-                  <GroupCallParticipantVideo
-                    teactOrderKey={layout.orderKey}
-                    key={`${layout.participantId}_${layout.type}`}
-                    layout={layout}
-                    canPin={canPinVideo}
-                    setPinned={handleSetPinnedVideo}
-                    pinnedVideo={pinnedVideo}
-                    participant={participant}
-                  />
-                );
-              })}
+              {renderVideos(checkIsPanelVideo)}
             </div>
-            <GroupCallParticipantList
-              panelOffset={panelOffset}
-              isLandscape={isLandscapeWithVideos}
-            />
+            {!isParticipantsFloating && (
+              <GroupCallParticipantList
+                panelOffset={panelOffset}
+                isLandscape={isLandscapeWithVideos}
+              />
+            )}
           </div>
         </div>
 
         <FloatingActionButton
           key="add-participant"
-          isShown={isLandscapeWithVideos && canInvite}
+          isShown={isLandscapeWithVideos && canInvite && !isChatShown}
           onClick={handleInviteMember}
           className={styles.addParticipantButton}
           ariaLabel={lang('VoipGroupInviteMember')}
@@ -425,92 +1066,122 @@ const GroupCall = ({
         />
       </div>
 
-      <div className={styles.mainVideoContainer}>
-        {videoLayout.map((layout) => {
-          const participant = participants[layout.participantId];
-          if (layout.isRemounted || !participant) {
-            return (
-              <div
-                teactOrderKey={layout.orderKey}
-                key={`${layout.participantId}_${layout.type}`}
-              />
-            );
-          }
-          return (
-            <GroupCallParticipantVideo
-              teactOrderKey={layout.orderKey}
-              key={`${layout.participantId}_${layout.type}`}
-              layout={layout}
-              canPin={canPinVideo}
-              setPinned={handleSetPinnedVideo}
-              pinnedVideo={pinnedVideo}
-              participant={participant}
-              className={styles.video}
+      {isParticipantsFloating && (
+        <GroupCallFloatingWindow
+          id="participants"
+          title={membersString}
+          isFloating
+          isHidden={!isParticipantsWindowOpen}
+          defaultWidth={PARTICIPANTS_WINDOW_WIDTH}
+          defaultHeight={PARTICIPANTS_WINDOW_HEIGHT}
+          defaultCorner="topRight"
+          maxHeightShare={PANEL_WINDOW_MAX_HEIGHT_SHARE}
+          getDefaultInsetRight={getSidePanelWidth}
+          headerActions={canInvite && (
+            <Button
+              round
+              size="tiny"
+              color="translucent"
+              className={styles.headerButton}
+              ariaLabel={lang('VoipGroupInviteMember')}
+              iconName="add-user"
+              onClick={handleInviteMember}
             />
-          );
-        })}
-      </div>
-
-      <div className={styles.actions}>
-        <Button
-          round
-          size="default"
-          ripple
-          className={buildClassName(
-            styles.actionButton,
-            !hasAudioStream && styles.muted,
-            canRequestToSpeak && styles.canRequestToSpeak,
           )}
-          onClick={handleClickVideo}
-          ariaLabel={lang(hasVideo ? 'CallStopVideo' : 'CallStartVideo')}
-          disabled={isConnecting}
-          iconName={!hasVideo ? 'video-stop' : 'video'}
-        />
+          onDock={handleDockParticipants}
+          onClose={closeParticipantsWindow}
+        >
+          <div className={buildClassName(styles.windowBody, styles.windowBodyScrollable, 'custom-scroll')}>
+            <div className={styles.participants}>
+              <GroupCallParticipantList panelOffset={0} isLandscape />
+            </div>
+          </div>
+        </GroupCallFloatingWindow>
+      )}
 
-        <Button
-          round
-          size="default"
-          ripple
-          className={buildClassName(
-            styles.actionButton,
-            !hasAudioStream && styles.muted,
-            canRequestToSpeak && styles.canRequestToSpeak,
-          )}
-          onClick={handleToggleGroupCallPresentation}
-          ariaLabel={lang(hasPresentation ? 'GroupCallScreenShareStop' : 'VoipChatStartScreenCapture')}
-          disabled={isConnecting || !IS_SCREENSHARE_SUPPORTED}
-          iconName={!hasPresentation ? 'share-screen-stop' : 'share-screen'}
-        />
+      {isChatFloating && isChatWindowOpen && (
+        <GroupCallFloatingWindow
+          id="chat"
+          title={lang('GroupCallChat')}
+          isFloating
+          defaultWidth={CHAT_WINDOW_WIDTH}
+          defaultHeight={CHAT_WINDOW_HEIGHT}
+          defaultCorner="bottomRight"
+          maxHeightShare={PANEL_WINDOW_MAX_HEIGHT_SHARE}
+          getDefaultInsetRight={getSidePanelWidth}
+          minWidth={CHAT_WINDOW_MIN_WIDTH}
+          minHeight={CHAT_WINDOW_MIN_HEIGHT}
+          onDock={handleDockChat}
+          onClose={closeChatWindow}
+        >
+          <div className={styles.windowBody}>
+            {renderChat()}
+          </div>
+        </GroupCallFloatingWindow>
+      )}
 
-        <MicrophoneButton className={styles.actionButton} />
+      {!isLandscapeWithVideos && (
+        <div className={styles.actions}>
+          <Button
+            round
+            size="default"
+            ripple
+            className={buildClassName(
+              styles.actionButton,
+              !hasAudioStream && styles.muted,
+              canRequestToSpeak && styles.canRequestToSpeak,
+            )}
+            onClick={handleClickVideo}
+            ariaLabel={lang(hasVideo ? 'CallStopVideo' : 'CallStartVideo')}
+            disabled={isConnecting}
+            iconName={!hasVideo ? 'video-stop' : 'video'}
+          />
 
-        <Button
-          round
-          size="default"
-          ripple
-          className={buildClassName(
-            styles.actionButton,
-            !hasAudioStream && styles.muted,
-            canRequestToSpeak && styles.canRequestToSpeak,
-          )}
-          ariaLabel={lang('Settings')}
-          disabled
-          iconName="settings-filled"
-        />
+          <Button
+            round
+            size="default"
+            ripple
+            className={buildClassName(
+              styles.actionButton,
+              !hasAudioStream && styles.muted,
+              canRequestToSpeak && styles.canRequestToSpeak,
+            )}
+            onClick={handleToggleGroupCallPresentation}
+            ariaLabel={lang(hasPresentation ? 'GroupCallScreenShareStop' : 'VoipChatStartScreenCapture')}
+            disabled={isConnecting || !IS_SCREENSHARE_SUPPORTED}
+            iconName={!hasPresentation ? 'share-screen-stop' : 'share-screen'}
+          />
 
-        <Button
-          round
-          size="default"
-          ripple
-          className={buildClassName(
-            styles.actionButton,
-            styles.destructive,
-          )}
-          onClick={handleLeaveGroupCall}
-          ariaLabel={lang('VoipGroupLeave')}
-          iconName="close"
-        />
-      </div>
+          <MicrophoneButton className={styles.actionButton} />
+
+          <Button
+            round
+            size="default"
+            ripple
+            className={buildClassName(
+              styles.actionButton,
+              !hasAudioStream && styles.muted,
+              canRequestToSpeak && styles.canRequestToSpeak,
+            )}
+            ariaLabel={lang('Settings')}
+            disabled
+            iconName="settings-filled"
+          />
+
+          <Button
+            round
+            size="default"
+            ripple
+            className={buildClassName(
+              styles.actionButton,
+              styles.destructive,
+            )}
+            onClick={handleLeaveGroupCall}
+            ariaLabel={lang('VoipGroupLeave')}
+            iconName="close"
+          />
+        </div>
+      )}
 
       <Modal
         isOpen={isConfirmLeaveModalOpen}
@@ -539,6 +1210,22 @@ const GroupCall = ({
     </Modal>
   );
 };
+
+function checkIsSpeaking(participant?: TypeGroupCallParticipant) {
+  return (participant?.amplitude || 0) > THRESHOLD;
+}
+
+function checkIsStageVideo(layout: VideoLayout) {
+  return layout.isOnStage;
+}
+
+function checkIsGridVideo(layout: VideoLayout) {
+  return !layout.isOnStage && !layout.isRemounted;
+}
+
+function checkIsPanelVideo(layout: VideoLayout) {
+  return layout.isRemounted;
+}
 
 export default memo(withGlobal<OwnProps>(
   (global, { groupCallId }): Complete<StateProps> => {

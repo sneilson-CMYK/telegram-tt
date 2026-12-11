@@ -4497,6 +4497,17 @@
 "GroupCallContextPinCamera" = "Pin video";
 "GroupCallContextUnpinCamera" = "Unpin video";
 "GroupCallScreenShareStop" = "Stop Sharing";
+"GroupCallChat" = "Chat";
+"GroupCallParticipants" = "Participants";
+"GroupCallViewSpeaker" = "View: Speaker";
+"GroupCallViewGallery" = "View: Gallery";
+"GroupCallCamerasNotSending_one" = "{count} camera is not sending video";
+"GroupCallCamerasNotSending_other" = "{count} cameras are not sending video";
+"GroupCallGallery" = "Gallery";
+"GroupCallGalleryHidden" = "The gallery is hidden";
+"GroupCallPopOut" = "Pop out";
+"GroupCallPopOutGallery" = "Pop out the gallery";
+"GroupCallDock" = "Put back";
 "GroupInviteBadLink" = "This invite link is invalid or has expired.";
 "InfoUserTitle" = "User Info";
 "LaunchExeDontAsk" = "Don't ask me again";

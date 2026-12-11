@@ -1,7 +1,7 @@
 import type {
   ApiPhoneCall, ApiPhoneCallConfig, ApiPhoneCallCustomParameters,
 } from '../../../api/types';
-import type { ApiCallProtocol } from '../../../lib/vibecalls';
+import type { ApiCallProtocol, GroupCallParticipant } from '../../../lib/vibecalls';
 import type { RequiredGlobalActions } from '../../index';
 import type { ActionReturnType } from '../../types';
 
@@ -11,6 +11,7 @@ import {
   handleUpdateGroupCallParticipants,
   joinPhoneCall, processSignalingMessage,
 } from '../../../lib/vibecalls';
+import { debugCallEvent } from '../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
 import { ARE_CALLS_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import { logDebugMessage } from '../../../util/debugConsole';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
@@ -21,10 +22,18 @@ import { runForAllTabs } from '../../helpers';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { updateGroupCall, updateGroupCallParticipant } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
+import { selectPeer } from '../../selectors';
 import { selectActiveGroupCall, selectGroupCallParticipant, selectPhoneCallUser } from '../../selectors/calls';
 
 let phoneCallSignalingDataPromise = Promise.resolve();
 let groupCallNegotiationPromise = Promise.resolve();
+// Changes whenever a group call ends
+let groupCallNegotiationSession = 0;
+// A participant with a stalled video is asked about again no sooner than this
+const STALLED_PARTICIPANT_REFRESH_INTERVAL = 60000;
+const stalledParticipantRefreshTimes = new Map<string, number>();
+// Participant changes waiting for the running negotiation to finish
+let pendingGroupCallParticipants: GroupCallParticipant[] | undefined;
 let confirmedPhoneCallId: string | undefined;
 let startedPhoneCallId: string | undefined;
 
@@ -38,14 +47,97 @@ type QueuedPhoneCallSignalingData = {
 };
 
 function enqueueGroupCallNegotiation(callback: () => Promise<void>) {
+  const session = groupCallNegotiationSession;
   groupCallNegotiationPromise = groupCallNegotiationPromise
     .catch(() => undefined)
-    .then(callback)
+    // A step queued for a call that has ended must not run against the next one
+    .then(() => (session === groupCallNegotiationSession ? callback() : undefined))
     .catch((err) => {
       logPhoneCallDebug('Failed to process group call negotiation update', {
         error: err instanceof Error ? err.message : String(err),
       });
     });
+}
+
+// A negotiation step waiting on a closed connection never settles, which would keep every later step waiting.
+// Starting a new queue when a call ends lets the next call negotiate.
+function resetGroupCallNegotiation() {
+  groupCallNegotiationSession++;
+  groupCallNegotiationPromise = Promise.resolve();
+  pendingGroupCallParticipants = undefined;
+  stalledParticipantRefreshTimes.clear();
+}
+
+// In a big call participants change faster than a negotiation takes. The changes that arrive while one is running
+// are applied together by the next one, so the queue never grows.
+function queueGroupCallParticipants(participants: GroupCallParticipant[]) {
+  if (pendingGroupCallParticipants) {
+    pendingGroupCallParticipants.push(...participants);
+    return;
+  }
+
+  pendingGroupCallParticipants = [...participants];
+  enqueueGroupCallNegotiation(() => {
+    const pending = pendingGroupCallParticipants!;
+    pendingGroupCallParticipants = undefined;
+
+    // Only the latest state of each participant matters
+    const latestById = new Map(pending.map((participant) => [participant.id, participant]));
+    return handleUpdateGroupCallParticipants(Array.from(latestById.values()));
+  });
+}
+
+// Asks the server about the participants whose video brings no data, since what is known about them may be
+// out of date. A restarted video is found under its new endpoint, and those who have left are removed.
+async function refreshStalledGroupCallParticipants(actions: RequiredGlobalActions, userIds: string[]) {
+  let global = getGlobal();
+  const groupCall = selectActiveGroupCall(global);
+  if (!groupCall) return;
+
+  const now = Date.now();
+  const peers = userIds
+    .filter((id) => now - (stalledParticipantRefreshTimes.get(id) || 0) >= STALLED_PARTICIPANT_REFRESH_INTERVAL)
+    .map((id) => selectPeer(global, id))
+    .filter(Boolean);
+  if (!peers.length) return;
+
+  peers.forEach(({ id }) => {
+    stalledParticipantRefreshTimes.set(id, now);
+  });
+
+  const participants = await callApi('fetchGroupCallParticipantsByPeers', { call: groupCall, peers });
+
+  global = getGlobal();
+  const currentGroupCall = selectActiveGroupCall(global);
+  if (!participants || currentGroupCall?.id !== groupCall.id) return;
+
+  const returnedIds = new Set(participants.map(({ id }) => id));
+  const leftParticipants = peers
+    .map(({ id }) => currentGroupCall.participants[id])
+    .filter((participant) => participant && !returnedIds.has(participant.id))
+    // Marked as muted so that no audio is set up for them
+    .map((participant) => ({ ...participant, isLeft: true, isMuted: true }));
+
+  // TEMP DEBUG
+  const debugChanged = participants
+    .filter(({ id, video }) => video && video.endpoint !== currentGroupCall.participants[id]?.video?.endpoint).length;
+  debugCallEvent('stalled videos refreshed', {
+    asked: peers.length,
+    returned: participants.length,
+    endpointChanged: debugChanged,
+    withoutVideoNow: participants.filter(({ video, isVideoJoined }) => !video || !isVideoJoined).length,
+    paused: participants.filter(({ video }) => video?.isPaused).length,
+    unchanged: participants.filter(({ id, video, isVideoJoined }) => (
+      video && isVideoJoined && video.endpoint === currentGroupCall.participants[id]?.video?.endpoint
+    )).length,
+    left: leftParticipants.length,
+  });
+
+  actions.apiUpdate({
+    '@type': 'updateGroupCallParticipants',
+    groupCallId: groupCall.id,
+    participants: [...participants, ...leftParticipants],
+  });
 }
 
 addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
@@ -63,6 +155,10 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       return updateGroupCallParticipant(global, activeGroupCallId, update.userId, omit(update, ['@type', 'userId']));
     }
     case 'updateGroupCallConnectionState': {
+      if (update.connectionState === 'disconnected') {
+        resetGroupCallNegotiation();
+      }
+
       if (!activeGroupCallId) break;
 
       if (update.connectionState === 'disconnected') {
@@ -75,10 +171,33 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         isSpeakerDisabled: update.isSpeakerDisabled,
       });
     }
+    case 'updateGroupCallVideoActivity': {
+      const groupCall = selectActiveGroupCall(global);
+      if (!activeGroupCallId || !groupCall) break;
+
+      const activeUserIds = new Set(update.activeUserIds);
+      const stalledUserIds = new Set(update.stalledUserIds);
+      Object.values(groupCall.participants).forEach(({ id, isVideoActive, isVideoStalled }) => {
+        const isActive = activeUserIds.has(id);
+        const isStalled = stalledUserIds.has(id);
+        if (Boolean(isVideoActive) !== isActive || Boolean(isVideoStalled) !== isStalled) {
+          global = updateGroupCallParticipant(global, activeGroupCallId, id, {
+            isVideoActive: isActive,
+            isVideoStalled: isStalled,
+          }, true);
+        }
+      });
+
+      if (update.stalledUserIds.length) {
+        void refreshStalledGroupCallParticipants(actions, update.stalledUserIds);
+      }
+
+      return global;
+    }
     case 'updateGroupCallParticipants': {
       const { groupCallId, participants } = update;
       if (activeGroupCallId === groupCallId) {
-        enqueueGroupCallNegotiation(() => handleUpdateGroupCallParticipants(participants));
+        queueGroupCallParticipants(participants);
       }
       break;
     }

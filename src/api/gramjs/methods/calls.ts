@@ -140,6 +140,39 @@ export async function fetchGroupCallParticipants({
   });
 }
 
+// Returns the current state of the given participants. The ones that have left the call are not returned.
+export async function fetchGroupCallParticipantsByPeers({
+  call, peers,
+}: {
+  call: ApiGroupCall; peers: ApiPeer[];
+}) {
+  const result = await invokeRequest(new GramJs.phone.GetGroupParticipants({
+    call: buildInputGroupCall(call),
+    ids: peers.map((peer) => buildInputPeer(peer.id, peer.accessHash)),
+    sources: [],
+    offset: DEFAULT_PRIMITIVES.STRING,
+    limit: peers.length,
+  }));
+
+  if (!result) {
+    return undefined;
+  }
+
+  return result.participants.map(buildApiGroupCallParticipant);
+}
+
+// Returns the ones of the given audio sources that the call server currently receives
+export function checkGroupCall({
+  call, sources,
+}: {
+  call: ApiGroupCall; sources: number[];
+}) {
+  return invokeRequest(new GramJs.phone.CheckGroupCall({
+    call: buildInputGroupCall(call),
+    sources,
+  }));
+}
+
 export function leaveGroupCall({
   call, isPageUnload, source,
 }: {

@@ -2,7 +2,7 @@ export {
   handleUpdateGroupCallConnection, startSharingScreen, joinGroupCall,
   getDevices, getUserStreams, setVolume, isStreamEnabled, toggleStream,
   leaveGroupCall, handleUpdateGroupCallParticipants, switchCameraInput,
-  toggleSpeaker, toggleNoiseSuppression,
+  toggleSpeaker, toggleNoiseSuppression, setGroupCallVideoHeights, GROUP_CALL_VIDEO_HEIGHTS,
 } from './group/groupCall';
 export {
   joinPhoneCall, processSignalingMessage, getStreams, toggleStreamP2p, stopPhoneCall, switchCameraInputP2p,

@@ -26,6 +26,10 @@ export interface GroupCallParticipant {
   hasAudioStream?: boolean;
   hasVideoStream?: boolean;
   hasPresentationStream?: boolean;
+  // Data comes for the participant's camera
+  isVideoActive?: boolean;
+  // The participant is listed as broadcasting video, but no data comes for it
+  isVideoStalled?: boolean;
   amplitude?: number;
 }
 

@@ -345,12 +345,29 @@ function prefetchCurrentWallpaperUrl(global: GlobalState) {
 export function migrateCache(cached: GlobalState, initialState: GlobalState) {
   try {
     unsafeMigrateCache(cached, initialState);
+    dropRecordFragments(cached);
     pruneExpiredEphemeralMessages(cached);
     clearCachedDraftLocalFlags(cached);
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error(err);
   }
+}
+
+// Fragments that two open tabs could leave before that was fixed (see `omitRecordFragments` in multitab.ts): a user
+// or chat without an id, a message without content. They are dropped and come again with the next update or history.
+function dropRecordFragments(cached: GlobalState) {
+  [cached.users.byId, cached.chats.byId].forEach((byId: Record<string, { id?: string }>) => {
+    Object.keys(byId).forEach((id) => {
+      if (!byId[id]?.id) delete byId[id];
+    });
+  });
+
+  Object.values(cached.messages.byChatId).forEach(({ byId }) => {
+    Object.keys(byId).map(Number).forEach((id) => {
+      if (!byId[id]?.id || !byId[id].content) delete byId[id];
+    });
+  });
 }
 
 function pruneExpiredEphemeralMessages(cached: GlobalState) {
@@ -938,7 +955,8 @@ function reduceMessages<T extends GlobalState>(global: T): GlobalState['messages
     }, {} as GlobalState['messages']['byChatId'][string]['threadsById']);
 
     const cleanedById = Object.values(byId).reduce((acc, message) => {
-      if (!message || message.isTypingDraft) return acc;
+      // A message known only from a partial update has no content. It is left out, and comes with the history.
+      if (!message?.content || message.isTypingDraft) return acc;
 
       // Only the request that sends a transfer replaces its pending message, and a reload drops that request.
       // If the transfer went out, the server's message comes with the history.

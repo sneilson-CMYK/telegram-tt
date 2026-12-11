@@ -10,7 +10,7 @@ import { logDebugMessage } from '../../../util/debugConsole';
 import Deferred from '../../../util/Deferred';
 import safePlay from '../../../util/safePlay';
 import { black, silence } from '../fallbackMedia';
-import buildSdp from '../sdp/buildSdp';
+import buildSdp, { addSsrc, setSsrcRemoved } from '../sdp/buildSdp';
 import { summarizeSdp } from '../sdp/common';
 import parseSdp from '../sdp/groupSdp';
 import {
@@ -21,9 +21,29 @@ import {
   THRESHOLD,
   toTelegramSource,
 } from '../utils';
+// TEMP DEBUG
+import {
+  debugCallEvent, debugGetCallLayoutInfo, debugGetCallUiInfo, startDebugCallReports, stopDebugCallReports,
+} from './debugCallReport';
 
 const DEFAULT_MID = 3;
 const GROUP_CALL_VIDEO_MAX_HEIGHT = 720;
+// Simulcast layers, ascending
+export const GROUP_CALL_VIDEO_HEIGHTS = [180, 360, GROUP_CALL_VIDEO_MAX_HEIGHT];
+// A layer may be stretched up to this factor before the next one is requested
+const GROUP_CALL_VIDEO_MAX_UPSCALE = 1.5;
+const VIDEO_ACTIVITY_CHECK_INTERVAL = 2000;
+// Remote videos start one after another, so the check that follows the first of them waits for the rest
+const VIDEO_START_CHECK_DELAY = 700;
+// A camera that has been playing counts as stalled when it brings no data for this long
+const STALLED_VIDEO_TIMEOUT = 15000;
+// A camera that has never brought data is given up on sooner
+const UNSTARTED_VIDEO_TIMEOUT = 8000;
+// A camera that starts to bring data stays requested on its own for this long, so that the UI takes the request
+// over without a gap
+const VIDEO_HANDOVER_DURATION = 3000;
+// The stalled cameras are reported again this often, which gets the info about their owners refreshed
+const STALLED_VIDEO_REPORT_INTERVAL = 10000;
 const VIDEO_RTP_CLOCK_RATE = 90000;
 const VIDEO_CODECS_WITH_FIXED_CLOCK_RATE = new Set(['VP8', 'VP9', 'H264']);
 
@@ -54,6 +74,7 @@ type GroupCallState = {
   facingMode?: VideoFacingModeEnum;
   isSpeakerDisabled?: boolean;
   analyserInterval?: number;
+  stalledVideoInterval?: number;
   speaking?: Record<string, number>;
   audioElement?: HTMLAudioElement;
   destination?: MediaStreamAudioDestinationNode;
@@ -66,8 +87,202 @@ type GroupCallState = {
 };
 
 let state: GroupCallState | undefined;
+// Requested layer height by `${userId}_${type}`; while unset, every remote video is requested at full height
+let requestedVideoHeights: Record<string, number> | undefined;
+let serializedRequestedVideoHeights: string | undefined;
+// Received bytes of each requested remote camera by `mid`, and since when they have not grown
+const videoActivityByMid = new Map<string, { bytes: number; idleSince: number }>();
+// When each remote camera, by `mid`, has last started to bring data
+const videoStartTimes = new Map<string, number>();
+// Started cameras that are still requested on their own, see `VIDEO_HANDOVER_DURATION`
+const handoverVideoMids = new Set<string>();
+// Requested remote cameras, by `mid`, that bring no data
+const stalledVideoMids = new Set<string>();
+let isCheckingVideoActivity = false;
+let videoActivityCheckTimeout: number | undefined;
+let serializedVideoActivity: string | undefined;
+let lastVideoActivityReportTime = 0;
+// TEMP DEBUG
+let debugReusedSections = 0;
+let debugLastConstraints: object | undefined;
+let debugLastDisplayHeights: object | undefined;
+const debugStatsByMid = new Map<string, {
+  bytes: number; framesDecoded: number; decoder?: string; freezeCount?: number; framesDropped?: number;
+}>();
+
+// TEMP DEBUG
+let debugServerMessageCounts: Record<string, number> = {};
+let debugServerMessageSamples: Record<string, string> = {};
+let debugLastNEndpoints: string[] | undefined;
+const debugEndpointActivity = new Map<string, boolean>();
+const debugServerLayers = new Map<string, string>();
+
+// TEMP DEBUG
+function debugCountValues(values: number[]) {
+  const counts: Record<string, number> = {};
+  values.forEach((value) => {
+    counts[value] = (counts[value] || 0) + 1;
+  });
+  return counts;
+}
+
+// TEMP DEBUG
+async function buildDebugCallSnapshot() {
+  if (!state) return undefined;
+
+  const { connection, dataChannel, conference } = state;
+  const remoteVideoSsrcs = (conference?.ssrcs || []).filter((ssrc) => ssrc.isVideo && !ssrc.isMain);
+  const statsByMid = new Map<string, {
+    bytes: number;
+    framesDecoded: number;
+    frameHeight?: number;
+    decoder?: string;
+    freezeCount?: number;
+    framesDropped?: number;
+  }>();
+  let selectedPair: object | undefined;
+  if (connection && connection.connectionState !== 'closed') {
+    const stats = await connection.getStats();
+    stats.forEach((report) => {
+      if (report.type === 'inbound-rtp' && report.kind === 'video') {
+        statsByMid.set(String(report.mid), {
+          bytes: Number(report.bytesReceived) || 0,
+          framesDecoded: Number(report.framesDecoded) || 0,
+          frameHeight: report.frameHeight,
+          // A decoder working in the graphics hardware is marked with `hw:`
+          decoder: report.decoderImplementation
+            ? `${report.powerEfficientDecoder ? 'hw' : 'sw'}:${String(report.decoderImplementation).slice(0, 14)}`
+            : undefined,
+          freezeCount: report.freezeCount,
+          framesDropped: report.framesDropped,
+        });
+      } else if (report.type === 'candidate-pair' && report.nominated && report.state === 'succeeded') {
+        selectedPair = {
+          bytesReceived: report.bytesReceived,
+          bytesSent: report.bytesSent,
+          roundTripTime: report.currentRoundTripTime,
+          availableIncomingBitrate: report.availableIncomingBitrate,
+          availableOutgoingBitrate: report.availableOutgoingBitrate,
+        };
+      }
+    });
+  }
+
+  const elementsByTrackId = new Map<string, HTMLVideoElement>();
+  document.querySelectorAll('video').forEach((video) => {
+    const trackId = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0]?.id : undefined;
+    if (trackId) elementsByTrackId.set(trackId, video);
+  });
+
+  // One row per remote video: mid, removed, requested height, new bytes, new decoded frames, frame height,
+  // track muted, tile state (-1 without a tile, otherwise the `readyState` of its video element)
+  const tiles: (string | number | undefined)[][] = [];
+  const counts = {
+    requested: 0,
+    receiving: 0,
+    decoding: 0,
+    requestedWithoutBytes: 0,
+    requestedWithoutFrames: 0,
+    requestedTilesWithoutPicture: 0,
+    stoppedTilesWithoutPicture: 0,
+  };
+  const decoders: Record<string, number> = {};
+  let decoderChanges = 0;
+  let newFreezes = 0;
+  let newDroppedFrames = 0;
+  connection?.getTransceivers().forEach(({ mid, receiver }) => {
+    // eslint-disable-next-line no-null/no-null
+    if (mid === null || receiver.track.kind !== 'video') return;
+
+    const ssrc = remoteVideoSsrcs.find((item) => item.mid === mid);
+    if (!ssrc) return;
+
+    const key = `${ssrc.userId}_${ssrc.isPresentation ? 'screen' : 'video'}`;
+    const requested = requestedVideoHeights ? requestedVideoHeights[key] ?? 0 : GROUP_CALL_VIDEO_HEIGHTS[0];
+    const stat = statsByMid.get(mid);
+    const previous = debugStatsByMid.get(mid);
+    const newBytes = (stat?.bytes || 0) - (previous?.bytes || 0);
+    const newFrames = (stat?.framesDecoded || 0) - (previous?.framesDecoded || 0);
+    if (stat?.decoder) {
+      decoders[stat.decoder] = (decoders[stat.decoder] || 0) + 1;
+      if (previous?.decoder && previous.decoder !== stat.decoder) decoderChanges++;
+    }
+    newFreezes += Math.max(0, (stat?.freezeCount || 0) - (previous?.freezeCount || 0));
+    newDroppedFrames += Math.max(0, (stat?.framesDropped || 0) - (previous?.framesDropped || 0));
+    if (stat) debugStatsByMid.set(mid, stat);
+
+    const element = elementsByTrackId.get(receiver.track.id);
+    const hasPicture = Boolean(
+      element && element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && element.videoWidth > 0,
+    );
+    const isRequested = requested > 0 && !ssrc.isRemoved;
+    if (isRequested) counts.requested++;
+    if (newBytes > 0) counts.receiving++;
+    if (newFrames > 0) counts.decoding++;
+    if (isRequested && newBytes <= 0) counts.requestedWithoutBytes++;
+    if (isRequested && newBytes > 0 && newFrames <= 0) counts.requestedWithoutFrames++;
+    if (element && !hasPicture) {
+      if (isRequested) {
+        counts.requestedTilesWithoutPicture++;
+      } else {
+        counts.stoppedTilesWithoutPicture++;
+      }
+    }
+
+    // The last two: whether the server lists the endpoint among the ones it forwards, and whether it reported
+    // the endpoint as connected (-1 when the server has not said)
+    const activity = debugEndpointActivity.get(ssrc.endpoint);
+    tiles.push([
+      mid, ssrc.isRemoved ? 1 : 0, requested, newBytes, newFrames, stat?.frameHeight,
+      receiver.track.muted ? 1 : 0, element ? element.readyState : -1, ssrc.userId.slice(-4),
+      debugLastNEndpoints ? Number(debugLastNEndpoints.includes(ssrc.endpoint)) : -1,
+      activity === undefined ? -1 : Number(activity),
+      debugServerLayers.get(ssrc.endpoint),
+    ]);
+  });
+
+  return {
+    ice: connection?.iceConnectionState,
+    connection: connection?.connectionState,
+    signaling: connection?.signalingState,
+    dataChannel: dataChannel?.readyState,
+    isNegotiating: Boolean(state.updatingParticipantsQueue),
+    remoteVideoSsrcs: remoteVideoSsrcs.length,
+    removedVideoSsrcs: remoteVideoSsrcs.filter((ssrc) => ssrc.isRemoved).length,
+    videoTransceivers: tiles.length,
+    videoElements: elementsByTrackId.size,
+    counts,
+    requestedHeights: requestedVideoHeights ? debugCountValues(Object.values(requestedVideoHeights)) : 'unset',
+    lastConstraints: debugLastConstraints,
+    lastDisplayHeights: debugLastDisplayHeights,
+    layout: debugGetCallLayoutInfo(),
+    ui: debugGetCallUiInfo(),
+    cameras: {
+      started: videoStartTimes.size,
+      stalled: stalledVideoMids.size,
+      handover: handoverVideoMids.size,
+      tracked: videoActivityByMid.size,
+    },
+    serverMessages: {
+      counts: debugServerMessageCounts,
+      samples: debugServerMessageSamples,
+      forwardedEndpoints: debugLastNEndpoints?.length,
+      inactiveEndpoints: Array.from(debugEndpointActivity.values()).filter((isActive) => !isActive).length,
+      activeEndpoints: Array.from(debugEndpointActivity.values()).filter(Boolean).length,
+    },
+    decoders,
+    decoderChanges,
+    newFreezes,
+    newDroppedFrames,
+    sections: conference?.ssrcs?.length,
+    selectedPair,
+    isPageVisible: document.visibilityState === 'visible',
+    tiles,
+  };
+}
 
 function logGroupCall<Data extends object>(message: string, data?: Data) {
+  debugCallEvent(message, data); // TEMP DEBUG
   if (!DEBUG_CALLS) return;
 
   logDebugMessage('debug', `[GroupCall] ${message}`, data || {});
@@ -613,6 +828,19 @@ export function leaveGroupCall() {
   if (state.analyserInterval) {
     clearInterval(state.analyserInterval);
   }
+  if (state.stalledVideoInterval) {
+    clearInterval(state.stalledVideoInterval);
+  }
+  if (videoActivityCheckTimeout) {
+    clearTimeout(videoActivityCheckTimeout);
+    videoActivityCheckTimeout = undefined;
+  }
+  videoActivityByMid.clear();
+  videoStartTimes.clear();
+  handoverVideoMids.clear();
+  stalledVideoMids.clear();
+  serializedVideoActivity = undefined;
+  lastVideoActivityReportTime = 0;
   if (state.participantFunctions) {
     Object.values(state.participantFunctions).forEach(({ dispose }) => {
       dispose?.();
@@ -620,6 +848,18 @@ export function leaveGroupCall() {
   }
 
   state = undefined;
+  requestedVideoHeights = undefined;
+  serializedRequestedVideoHeights = undefined;
+  // TEMP DEBUG
+  stopDebugCallReports();
+  debugStatsByMid.clear();
+  debugServerMessageCounts = {};
+  debugServerMessageSamples = {};
+  debugLastNEndpoints = undefined;
+  debugEndpointActivity.clear();
+  debugServerLayers.clear();
+  debugLastConstraints = undefined;
+  debugLastDisplayHeights = undefined;
 }
 
 function analyzeAmplitudes() {
@@ -643,20 +883,188 @@ function analyzeAmplitudes() {
   });
 }
 
-function getRemoteVideoEndpoints() {
-  const endpoints: string[] = [];
+function getRemoteVideoHeightsByEndpoint() {
+  const heights: Record<string, number> = {};
+  const videoSsrcs = (state?.conference?.ssrcs || [])
+    .filter((ssrc) => ssrc.isVideo && !ssrc.isRemoved && ssrc.userId && ssrc.endpoint);
 
-  state?.conference?.ssrcs?.forEach((ssrc) => {
-    if (!ssrc.isVideo || ssrc.isRemoved || !ssrc.userId || !ssrc.endpoint) {
-      return;
-    }
+  // Until the UI says which videos it shows, every video comes in the lowest layer
+  if (!requestedVideoHeights) {
+    videoSsrcs.forEach((ssrc) => {
+      heights[ssrc.endpoint] = GROUP_CALL_VIDEO_HEIGHTS[0];
+    });
+    return heights;
+  }
 
-    if (!endpoints.includes(ssrc.endpoint)) {
-      endpoints.push(ssrc.endpoint);
+  const buildKey = (ssrc: Ssrc) => `${ssrc.userId}_${ssrc.isPresentation ? 'screen' : 'video'}`;
+  const ssrcByKey = new Map(videoSsrcs.map((ssrc) => [buildKey(ssrc), ssrc]));
+
+  // The server serves the videos in the order they are listed, so the requested order is kept
+  Object.keys(requestedVideoHeights).forEach((key) => {
+    const ssrc = ssrcByKey.get(key);
+    const height = requestedVideoHeights![key];
+    if (ssrc && height) {
+      heights[ssrc.endpoint] = height;
     }
   });
 
-  return endpoints;
+  // The UI only shows a camera that brings data, and many are listed as broadcasting while nothing comes from
+  // them. So each camera is tried in the lowest layer until it starts, and a stalled one stays requested, which
+  // is the only way to learn that it has recovered. A camera that brings nothing costs nothing.
+  videoSsrcs.forEach((ssrc) => {
+    if (ssrc.isMain || ssrc.isPresentation || heights[ssrc.endpoint]) return;
+
+    if (!videoStartTimes.has(ssrc.mid) || handoverVideoMids.has(ssrc.mid) || stalledVideoMids.has(ssrc.mid)) {
+      heights[ssrc.endpoint] = GROUP_CALL_VIDEO_HEIGHTS[0];
+    }
+  });
+
+  return heights;
+}
+
+function scheduleVideoActivityCheck() {
+  if (videoActivityCheckTimeout) return;
+
+  videoActivityCheckTimeout = window.setTimeout(() => {
+    videoActivityCheckTimeout = undefined;
+    void checkVideoActivity();
+  }, VIDEO_START_CHECK_DELAY);
+}
+
+// Tells which remote cameras bring data. A requested one that brings none is reported as stalled: its owner's app
+// may not be sending anything, or what is known about the participant may be out of date (a restarted video comes
+// under another endpoint, and a participant may have left unnoticed).
+async function checkVideoActivity() {
+  const connection = state?.connection;
+  if (!connection || isCheckingVideoActivity) return;
+
+  // No video comes while the call is connecting, which says nothing about the cameras
+  if (connection.connectionState !== 'connected') {
+    videoActivityByMid.clear();
+    return;
+  }
+
+  isCheckingVideoActivity = true;
+  let stats: RTCStatsReport;
+  try {
+    stats = await connection.getStats();
+  } finally {
+    isCheckingVideoActivity = false;
+  }
+
+  const ssrcs = state?.conference?.ssrcs;
+  if (!state || state.connection !== connection || !ssrcs) return;
+
+  const bytesByMid = new Map<string, number>();
+  let hasVideoReports = false;
+  stats.forEach((report) => {
+    if (report.type !== 'inbound-rtp' || report.kind !== 'video') return;
+
+    hasVideoReports = true;
+    if (report.mid !== undefined) {
+      bytesByMid.set(String(report.mid), Number(report.bytesReceived) || 0);
+    }
+  });
+  // The videos cannot be told apart when the reports come without `mid`. Every camera counts as playing then.
+  const canTellActivity = !hasVideoReports || bytesByMid.size > 0;
+
+  const heightsByEndpoint = getRemoteVideoHeightsByEndpoint();
+  const now = Date.now();
+  const cameraMids = new Set<string>();
+  const activeUserIds: string[] = [];
+  const stalledUserIds: string[] = [];
+  let hasRequestChanges = false;
+  ssrcs.forEach((ssrc) => {
+    if (!ssrc.isVideo || ssrc.isMain || ssrc.isPresentation || ssrc.isRemoved || !ssrc.userId) return;
+
+    const { mid, userId } = ssrc;
+    cameraMids.add(mid);
+
+    const bytes = bytesByMid.get(mid) || 0;
+    if (!videoStartTimes.has(mid) && (bytes > 0 || !canTellActivity)) {
+      videoStartTimes.set(mid, now);
+      handoverVideoMids.add(mid);
+    }
+
+    const activity = videoActivityByMid.get(mid);
+    if (!heightsByEndpoint[ssrc.endpoint] || !canTellActivity) {
+      // Nothing can be told about a video that is not requested, so it keeps its last state
+      videoActivityByMid.delete(mid);
+    } else if (!activity || bytes > activity.bytes) {
+      videoActivityByMid.set(mid, { bytes, idleSince: now });
+      if (activity && stalledVideoMids.delete(mid)) {
+        videoStartTimes.set(mid, now);
+        handoverVideoMids.add(mid);
+      }
+    } else if (
+      !stalledVideoMids.has(mid)
+      && now - activity.idleSince >= (videoStartTimes.has(mid) ? STALLED_VIDEO_TIMEOUT : UNSTARTED_VIDEO_TIMEOUT)
+    ) {
+      stalledVideoMids.add(mid);
+    }
+
+    if (handoverVideoMids.has(mid) && now - videoStartTimes.get(mid)! >= VIDEO_HANDOVER_DURATION) {
+      handoverVideoMids.delete(mid);
+      hasRequestChanges = true;
+    }
+
+    if (stalledVideoMids.has(mid)) {
+      stalledUserIds.push(userId);
+    } else if (videoStartTimes.has(mid)) {
+      activeUserIds.push(userId);
+    }
+  });
+
+  [videoActivityByMid, videoStartTimes, handoverVideoMids, stalledVideoMids].forEach((collection) => {
+    Array.from(collection.keys()).forEach((mid) => {
+      if (!cameraMids.has(mid)) collection.delete(mid);
+    });
+  });
+
+  const serialized = JSON.stringify([activeUserIds, stalledUserIds]);
+  const shouldRepeat = stalledUserIds.length > 0 && now - lastVideoActivityReportTime >= STALLED_VIDEO_REPORT_INTERVAL;
+  if (serialized !== serializedVideoActivity || shouldRepeat) {
+    serializedVideoActivity = serialized;
+    lastVideoActivityReportTime = now;
+    state.onUpdate?.({
+      '@type': 'updateGroupCallVideoActivity',
+      activeUserIds,
+      stalledUserIds,
+    });
+  }
+
+  if (hasRequestChanges) {
+    updateRemoteVideoConstraints();
+  }
+}
+
+// Limits each remote video to the simulcast layer its tile needs. `displayHeights` maps `${userId}_${type}`
+// (`type` is `video` or `screen`) to the displayed height in device pixels; `0` stops receiving that video.
+export function setGroupCallVideoHeights(displayHeights: Record<string, number>) {
+  // TEMP DEBUG
+  const debugDisplayHeights = Object.values(displayHeights);
+  debugLastDisplayHeights = {
+    at: Date.now(),
+    total: debugDisplayHeights.length,
+    zero: debugDisplayHeights.filter((height) => !(height > 0)).length,
+  };
+  const heights: Record<string, number> = {};
+  Object.keys(displayHeights).forEach((key) => {
+    const displayHeight = displayHeights[key];
+    heights[key] = displayHeight > 0
+      ? GROUP_CALL_VIDEO_HEIGHTS.find((height) => displayHeight <= height * GROUP_CALL_VIDEO_MAX_UPSCALE)
+      ?? GROUP_CALL_VIDEO_MAX_HEIGHT
+      : 0;
+  });
+
+  // A new request is only worth sending when a video is added, dropped or changes its layer. The order alone
+  // changes whenever the tiles move.
+  const serializedHeights = JSON.stringify(Object.keys(heights).sort().map((key) => [key, heights[key]]));
+  if (serializedHeights === serializedRequestedVideoHeights) return;
+
+  requestedVideoHeights = heights;
+  serializedRequestedVideoHeights = serializedHeights;
+  updateRemoteVideoConstraints();
 }
 
 function sendDataChannelMessage(message: GroupCallDataChannelMessage) {
@@ -676,24 +1084,33 @@ function sendDataChannelMessage(message: GroupCallDataChannelMessage) {
 }
 
 function updateRemoteVideoConstraints() {
-  const endpoints = getRemoteVideoEndpoints();
+  const heightsByEndpoint = getRemoteVideoHeightsByEndpoint();
+  const endpoints = Object.keys(heightsByEndpoint);
   const constraints: Record<string, { minHeight: number; maxHeight: number }> = {};
 
   endpoints.forEach((endpoint) => {
     constraints[endpoint] = {
       minHeight: 0,
-      maxHeight: GROUP_CALL_VIDEO_MAX_HEIGHT,
+      maxHeight: heightsByEndpoint[endpoint],
     };
   });
 
-  sendDataChannelMessage({
+  const isSent = sendDataChannelMessage({
     colibriClass: 'ReceiverVideoConstraints',
     defaultConstraints: {
       maxHeight: 0,
     },
     constraints,
-    onStageEndpoints: endpoints,
+    // The server only sends more than the lowest layer of a video that is on stage
+    onStageEndpoints: endpoints.filter((endpoint) => heightsByEndpoint[endpoint] > GROUP_CALL_VIDEO_HEIGHTS[0]),
   });
+  // TEMP DEBUG
+  debugLastConstraints = {
+    at: Date.now(),
+    isSent,
+    endpoints: endpoints.length,
+    heights: debugCountValues(Object.values(heightsByEndpoint)),
+  };
 }
 
 function createDataChannel(connection: RTCPeerConnection) {
@@ -702,7 +1119,12 @@ function createDataChannel(connection: RTCPeerConnection) {
   });
 
   dataChannel.onopen = () => {
+    debugCallEvent('data channel open'); // TEMP DEBUG
     updateRemoteVideoConstraints();
+  };
+  // TEMP DEBUG
+  dataChannel.onclose = () => {
+    debugCallEvent('data channel close');
   };
 
   dataChannel.onmessage = (e) => {
@@ -722,6 +1144,22 @@ function createDataChannel(connection: RTCPeerConnection) {
         error: summarizeError(err),
       });
       return;
+    }
+
+    // TEMP DEBUG: what the server says over the data channel about the videos it forwards
+    debugServerMessageCounts[data.colibriClass] = (debugServerMessageCounts[data.colibriClass] || 0) + 1;
+    debugServerMessageSamples[data.colibriClass] = e.data.slice(0, 260);
+    if (data.colibriClass === 'LastNEndpointsChangeEvent') {
+      debugLastNEndpoints = data.lastNEndpoints;
+    } else if (data.colibriClass === 'EndpointConnectivityStatusChangeEvent') {
+      debugEndpointActivity.set(data.endpoint, String(data.active) === 'true');
+    } else if (data.colibriClass === 'DebugMessage') {
+      // One line per endpoint: the layer the server sends (`target`) and the one it would like to send (`ideal`)
+      debugServerLayers.clear();
+      for (const match of data.message.matchAll(/ssrc=([0-9a-f]+)target=(\S+) ideal=(\S+)/g)) {
+        debugServerLayers.set(match[1], `${match[2]}|${match[3]}`);
+      }
+      debugServerMessageSamples.DebugMessageTail = data.message.slice(-200);
     }
 
     switch (data.colibriClass) {
@@ -748,6 +1186,25 @@ function createDataChannel(connection: RTCPeerConnection) {
   return dataChannel;
 }
 
+async function negotiateParticipants(connection: RTCPeerConnection, conference: Conference) {
+  // The sections this offer closes may give their place to new ones once the connection has agreed to it
+  const closedSsrcs = conference.ssrcs.filter((ssrc) => ssrc.isRemoved && !ssrc.isRejected);
+
+  await connection.setRemoteDescription({
+    type: 'offer',
+    sdp: buildSdp(conference),
+  });
+  const answer = await connection.createAnswer();
+  await connection.setLocalDescription(answer);
+
+  closedSsrcs.forEach((ssrc) => {
+    // It may have been reopened in the meantime
+    if (ssrc.isRemoved) {
+      ssrc.isRejected = true;
+    }
+  });
+}
+
 export async function handleUpdateGroupCallParticipants(updatedParticipants: GroupCallParticipant[]) {
   if (!state) {
     logGroupCall('participants update skipped: missing state', {
@@ -759,6 +1216,14 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
   const {
     participants, conference, connection, myId,
   } = state;
+
+  debugCallEvent('participants update', { // TEMP DEBUG
+    total: updatedParticipants.length,
+    withVideo: updatedParticipants.filter((participant) => participant.video && !participant.isLeft).length,
+    videoJoined: updatedParticipants.filter((participant) => participant.isVideoJoined).length,
+    left: updatedParticipants.filter((participant) => participant.isLeft).length,
+    hasTransport: Boolean(conference?.transport),
+  });
 
   if (!participants || !conference || !connection || !conference.ssrcs || !conference.transport || !myId) {
     logGroupCall('participants update skipped: incomplete state', {
@@ -799,7 +1264,7 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
     }
 
     const { isLeft } = participant;
-    const isAudioLeft = participant.isMuted || participant.isMutedByMe;
+    const isAudioLeft = participant.isMuted || participant.isMutedByMe || isLeft;
     const isVideoLeft = !participant.isVideoJoined || !participant.video || isLeft;
     const isPresentationLeft = !participant.presentation || isLeft;
 
@@ -808,29 +1273,31 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
     let hasPresentation = false;
 
     conference.ssrcs!.filter((l) => l.userId === participant.id).forEach((ssrc) => {
+      // A participant who joins again gets a new audio source. The previous one brings nothing anymore.
       if (!ssrc.isVideo) {
-        if (ssrc.sourceGroups[0].sources[0] === participant.source) {
+        const isCurrent = ssrc.sourceGroups[0].sources[0] === participant.source;
+        if (isCurrent) {
           hasAudio = true;
         }
-        // console.log('has audio, removed=', isAudioLeft);
-        ssrc.isRemoved = isAudioLeft;
+        setSsrcRemoved(ssrc, Boolean(isAudioLeft || !isCurrent));
       }
 
+      // A participant who restarts a video gets a new endpoint for it. The previous one brings nothing anymore.
       if (ssrc.isVideo) {
         if (!ssrc.isPresentation) {
-          if (Boolean(participant.video) && ssrc.endpoint === participant.video.endpoint) {
+          const isCurrent = Boolean(participant.video) && ssrc.endpoint === participant.video.endpoint;
+          if (isCurrent) {
             hasVideo = true;
           }
-          // console.log('has video = ', hasVideo, ' removed=', isVideoLeft);
-          ssrc.isRemoved = isVideoLeft;
+          setSsrcRemoved(ssrc, Boolean(isVideoLeft || !isCurrent));
         }
 
         if (ssrc.isPresentation) {
-          if (Boolean(participant.presentation) && ssrc.endpoint === participant.presentation.endpoint) {
+          const isCurrent = Boolean(participant.presentation) && ssrc.endpoint === participant.presentation.endpoint;
+          if (isCurrent) {
             hasPresentation = true;
           }
-          // console.log('has presentation, removed=', isPresentationLeft);
-          ssrc.isRemoved = isPresentationLeft;
+          setSsrcRemoved(ssrc, Boolean(isPresentationLeft || !isCurrent));
         }
       }
     });
@@ -841,7 +1308,7 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         participant: summarizeParticipant(participant),
         mid: state!.lastMid.toString(),
       });
-      conference.ssrcs!.push({
+      debugReusedSections += Number(addSsrc(conference.ssrcs!, {
         userId: participant.id,
         isMain: false,
         endpoint: `audio${participant.source}`,
@@ -850,7 +1317,7 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
           sources: [participant.source],
         }],
         mid: state!.lastMid.toString(),
-      });
+      }));
     }
 
     if (!isVideoLeft && !hasVideo && participant.video) {
@@ -862,14 +1329,14 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         mid: state!.lastMid.toString(),
         sourceGroups: participant.video.sourceGroups,
       });
-      conference.ssrcs!.push({
+      debugReusedSections += Number(addSsrc(conference.ssrcs!, {
         userId: participant.id,
         isMain: false,
         endpoint: participant.video.endpoint,
         isVideo: true,
         sourceGroups: participant.video.sourceGroups,
         mid: state!.lastMid.toString(),
-      });
+      }));
     }
 
     if (!isPresentationLeft && !hasPresentation && participant.presentation) {
@@ -880,7 +1347,7 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         mid: state!.lastMid.toString(),
         sourceGroups: participant.presentation.sourceGroups,
       });
-      conference.ssrcs!.push({
+      debugReusedSections += Number(addSsrc(conference.ssrcs!, {
         isPresentation: true,
         userId: participant.id,
         isMain: false,
@@ -888,7 +1355,7 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         isVideo: true,
         sourceGroups: participant.presentation.sourceGroups,
         mid: state!.lastMid.toString(),
-      });
+      }));
     }
   });
 
@@ -899,27 +1366,24 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
     state.updatingParticipantsQueue = [];
   }
 
-  const sdp = buildSdp(conference as Conference);
+  const debugNegotiationStart = performance.now(); // TEMP DEBUG
 
   try {
-    await connection.setRemoteDescription({
-      type: 'offer',
-      sdp,
+    await negotiateParticipants(connection, conference as Conference);
+    debugCallEvent('negotiated', { // TEMP DEBUG
+      ms: Math.round(performance.now() - debugNegotiationStart),
+      participants: updatedParticipants.length,
+      sections: conference.ssrcs.length,
+      closed: conference.ssrcs.filter((ssrc) => ssrc.isRemoved).length,
+      reused: debugReusedSections,
     });
-    const answer = await connection.createAnswer();
-    await connection.setLocalDescription(answer);
+    debugReusedSections = 0;
     updateRemoteVideoConstraints();
 
     updateGroupCallStreams(myId);
     if (state.updatingParticipantsQueue.length > 0) {
       for (const newConference of state.updatingParticipantsQueue) {
-        const queuedSdp = buildSdp(newConference as Conference);
-        await connection.setRemoteDescription({
-          type: 'offer',
-          sdp: queuedSdp,
-        });
-        const answerNew = await connection.createAnswer();
-        await connection.setLocalDescription(answerNew);
+        await negotiateParticipants(connection, newConference as Conference);
         updateRemoteVideoConstraints();
         updateGroupCallStreams(myId);
       }
@@ -1054,7 +1518,8 @@ function handleTrack(e: RTCTrackEvent) {
     updateGroupCallStreams(userId);
   };
   e.track.onmute = () => undefined;
-  e.track.onunmute = () => undefined;
+  // A track is unmuted when its first data comes
+  e.track.onunmute = e.track.kind === 'video' ? scheduleVideoActivityCheck : () => undefined;
 
   if (e.track.kind === 'audio') {
     const { audioContext } = state;
@@ -1138,8 +1603,13 @@ function initializeConnection(
   }));
 
   if (!isPresentation) {
+    // TEMP DEBUG
+    connection.onconnectionstatechange = () => {
+      debugCallEvent('connection state', { state: connection.connectionState });
+    };
     connection.oniceconnectionstatechange = () => {
       const connectionState = connection.iceConnectionState;
+      debugCallEvent('ice state', { state: connectionState }); // TEMP DEBUG
       if (connectionState === 'connected' || connectionState === 'completed') {
         updateConnectionState('connected');
       } else if (connectionState === 'checking' || connectionState === 'new') {
@@ -1332,12 +1802,14 @@ export function joinGroupCall(
     black: black({ width: 640, height: 480 }),
     // @ts-ignore
     analyserInterval: setInterval(analyzeAmplitudes, 1000),
+    stalledVideoInterval: window.setInterval(checkVideoActivity, VIDEO_ACTIVITY_CHECK_INTERVAL),
     audioElement,
     // destination,
     audioContext,
     mediaStream,
     lastMid: DEFAULT_MID,
   };
+  startDebugCallReports(buildDebugCallSnapshot); // TEMP DEBUG
 
   // Prepare microphone
   void getUserStream('audio').catch((err) => {

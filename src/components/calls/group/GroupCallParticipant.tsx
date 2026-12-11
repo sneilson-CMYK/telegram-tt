@@ -27,6 +27,7 @@ import styles from './GroupCallParticipant.module.scss';
 
 type OwnProps = {
   participant: TypeGroupCallParticipant;
+  isCompact?: boolean;
 };
 
 type StateProps = {
@@ -35,6 +36,7 @@ type StateProps = {
 
 const GroupCallParticipant = ({
   participant,
+  isCompact,
   peer,
 }: OwnProps & StateProps) => {
   const lang = useLang();
@@ -113,9 +115,9 @@ const GroupCallParticipant = ({
 
   return (
     <ListItem
-      leftElement={<Avatar peer={peer} className={styles.avatar} />}
+      leftElement={<Avatar peer={peer} size={isCompact ? 'mini' : undefined} className={styles.avatar} />}
       rightElement={<OutlinedMicrophoneIcon participant={participant} className={styles.icon} />}
-      className={styles.root}
+      className={buildClassName(styles.root, isCompact && styles.compact)}
       onClick={handleContextMenu}
       onMouseDown={handleBeforeContextMenu}
       onContextMenu={handleContextMenu}
@@ -124,12 +126,14 @@ const GroupCallParticipant = ({
       ref={ref}
     >
       <FullNameTitle peer={peer} withEmojiStatus className={styles.title} />
-      <span className={buildClassName(styles.subtitle, 'subtitle', aboutColor)}>
-        {hasPresentationStream && <Icon name="share-screen" />}
-        {hasVideoStream && <Icon name="video" />}
-        {hasCustomVolume && <Icon name="speaker" />}
-        <span className={styles.subtitleText}>{renderText(aboutText)}</span>
-      </span>
+      {!isCompact && (
+        <span className={buildClassName(styles.subtitle, 'subtitle', aboutColor)}>
+          {hasPresentationStream && <Icon name="share-screen" />}
+          {hasVideoStream && <Icon name="video" />}
+          {hasCustomVolume && <Icon name="speaker" />}
+          <span className={styles.subtitleText}>{renderText(aboutText)}</span>
+        </span>
+      )}
       <GroupCallParticipantMenu
         participant={participant}
         isDropdownOpen={isContextMenuOpen}
