@@ -35,9 +35,9 @@ const GROUP_CALL_VIDEO_MAX_UPSCALE = 1.5;
 const VIDEO_ACTIVITY_CHECK_INTERVAL = 2000;
 // Remote videos start one after another, so the check that follows the first of them waits for the rest
 const VIDEO_START_CHECK_DELAY = 700;
-// A camera that has been playing counts as stalled when it brings no data for this long
+// A camera that has been playing counts as stalled when no picture of it is decoded for this long
 const STALLED_VIDEO_TIMEOUT = 15000;
-// A camera that has never brought data is given up on sooner
+// A camera that has never shown a picture is given up on sooner
 const UNSTARTED_VIDEO_TIMEOUT = 8000;
 // A camera that starts to bring data stays requested on its own for this long, so that the UI takes the request
 // over without a gap
@@ -90,13 +90,13 @@ let state: GroupCallState | undefined;
 // Requested layer height by `${userId}_${type}`; while unset, every remote video is requested at full height
 let requestedVideoHeights: Record<string, number> | undefined;
 let serializedRequestedVideoHeights: string | undefined;
-// Received bytes of each requested remote camera by `mid`, and since when they have not grown
-const videoActivityByMid = new Map<string, { bytes: number; idleSince: number }>();
-// When each remote camera, by `mid`, has last started to bring data
+// Decoded pictures of each requested remote camera by `mid`, and since when their number has not grown
+const videoActivityByMid = new Map<string, { frames: number; idleSince: number }>();
+// When each remote camera, by `mid`, has last started to show pictures
 const videoStartTimes = new Map<string, number>();
 // Started cameras that are still requested on their own, see `VIDEO_HANDOVER_DURATION`
 const handoverVideoMids = new Set<string>();
-// Requested remote cameras, by `mid`, that bring no data
+// Requested remote cameras, by `mid`, that show no pictures
 const stalledVideoMids = new Set<string>();
 let isCheckingVideoActivity = false;
 let videoActivityCheckTimeout: number | undefined;
@@ -908,7 +908,7 @@ function getRemoteVideoHeightsByEndpoint() {
     }
   });
 
-  // The UI only shows a camera that brings data, and many are listed as broadcasting while nothing comes from
+  // The UI only shows a camera that shows pictures, and many are listed as broadcasting while nothing comes from
   // them. So each camera is tried in the lowest layer until it starts, and a stalled one stays requested, which
   // is the only way to learn that it has recovered. A camera that brings nothing costs nothing.
   videoSsrcs.forEach((ssrc) => {
@@ -931,9 +931,10 @@ function scheduleVideoActivityCheck() {
   }, VIDEO_START_CHECK_DELAY);
 }
 
-// Tells which remote cameras bring data. A requested one that brings none is reported as stalled: its owner's app
-// may not be sending anything, or what is known about the participant may be out of date (a restarted video comes
-// under another endpoint, and a participant may have left unnoticed).
+// Tells which remote cameras show pictures. A requested one that shows none is reported as stalled: its owner's app
+// may not be sending anything, what is known about the participant may be out of date (a restarted video comes
+// under another endpoint, and a participant may have left unnoticed), or what arrives cannot be decoded. Data alone
+// is not enough: a camera that trickles in a little without a single decodable picture leaves a black tile.
 async function checkVideoActivity() {
   const connection = state?.connection;
   if (!connection || isCheckingVideoActivity) return;
@@ -955,18 +956,18 @@ async function checkVideoActivity() {
   const ssrcs = state?.conference?.ssrcs;
   if (!state || state.connection !== connection || !ssrcs) return;
 
-  const bytesByMid = new Map<string, number>();
+  const framesByMid = new Map<string, number>();
   let hasVideoReports = false;
   stats.forEach((report) => {
     if (report.type !== 'inbound-rtp' || report.kind !== 'video') return;
 
     hasVideoReports = true;
     if (report.mid !== undefined) {
-      bytesByMid.set(String(report.mid), Number(report.bytesReceived) || 0);
+      framesByMid.set(String(report.mid), Number(report.framesDecoded) || 0);
     }
   });
   // The videos cannot be told apart when the reports come without `mid`. Every camera counts as playing then.
-  const canTellActivity = !hasVideoReports || bytesByMid.size > 0;
+  const canTellActivity = !hasVideoReports || framesByMid.size > 0;
 
   const heightsByEndpoint = getRemoteVideoHeightsByEndpoint();
   const now = Date.now();
@@ -980,21 +981,25 @@ async function checkVideoActivity() {
     const { mid, userId } = ssrc;
     cameraMids.add(mid);
 
-    const bytes = bytesByMid.get(mid) || 0;
-    if (!videoStartTimes.has(mid) && (bytes > 0 || !canTellActivity)) {
+    const frames = framesByMid.get(mid) || 0;
+    const activity = videoActivityByMid.get(mid);
+    if (!videoStartTimes.has(mid) && (frames > 0 || !canTellActivity)) {
       videoStartTimes.set(mid, now);
       handoverVideoMids.add(mid);
+      // TEMP DEBUG: how long a camera took to show its first picture after it was first requested
+      debugCallEvent('camera started', { mid, waitedMs: activity ? now - activity.idleSince : undefined });
     }
 
-    const activity = videoActivityByMid.get(mid);
     if (!heightsByEndpoint[ssrc.endpoint] || !canTellActivity) {
       // Nothing can be told about a video that is not requested, so it keeps its last state
       videoActivityByMid.delete(mid);
-    } else if (!activity || bytes > activity.bytes) {
-      videoActivityByMid.set(mid, { bytes, idleSince: now });
+    } else if (!activity || frames > activity.frames) {
+      videoActivityByMid.set(mid, { frames, idleSince: now });
       if (activity && stalledVideoMids.delete(mid)) {
         videoStartTimes.set(mid, now);
         handoverVideoMids.add(mid);
+        // TEMP DEBUG: a stalled camera that shows pictures again, and how long it showed none
+        debugCallEvent('camera woke', { mid, idleMs: now - activity.idleSince });
       }
     } else if (
       !stalledVideoMids.has(mid)
@@ -1088,9 +1093,14 @@ function updateRemoteVideoConstraints() {
   const endpoints = Object.keys(heightsByEndpoint);
   const constraints: Record<string, { minHeight: number; maxHeight: number }> = {};
 
+  // `minHeight` is the lowest layer as in Telegram's own apps (tgcalls `maybeUpdateRemoteVideoConstraints`, which
+  // Telegram Desktop gives `Thumbnail` as the minimum of every camera). Their apps switch a camera off while the
+  // server tells them nobody needs it (`SenderVideoConstraints` below 180). With `minHeight: 0` many cameras never
+  // came for this app although the server listed them as forwarded: likely the server only wakes a sender for a
+  // request with a minimum (not proven; the recorder's `camera started` / `camera woke` events tell).
   endpoints.forEach((endpoint) => {
     constraints[endpoint] = {
-      minHeight: 0,
+      minHeight: Math.min(GROUP_CALL_VIDEO_HEIGHTS[0], heightsByEndpoint[endpoint]),
       maxHeight: heightsByEndpoint[endpoint],
     };
   });
@@ -1108,6 +1118,8 @@ function updateRemoteVideoConstraints() {
   debugLastConstraints = {
     at: Date.now(),
     isSent,
+    // Marks the snapshots of the build that asks with a minimum, to compare with the ones before
+    minHeight: GROUP_CALL_VIDEO_HEIGHTS[0],
     endpoints: endpoints.length,
     heights: debugCountValues(Object.values(heightsByEndpoint)),
   };
