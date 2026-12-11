@@ -61,7 +61,7 @@ const GroupCallParticipantMenu = ({
     toggleGroupCallMute,
     setGroupCallParticipantVolume,
     toggleGroupCallPanel,
-    openChat,
+    openChatWithInfo,
     requestToSpeak,
     openDeleteMemberModal,
   } = getActions();
@@ -137,10 +137,11 @@ const GroupCallParticipantMenu = ({
     });
   });
 
+  // Shows the participant's profile in the main window, which the call window makes way for
   const handleOpenProfile = useLastCallback((e: React.SyntheticEvent<any>) => {
     e.stopPropagation();
-    toggleGroupCallPanel();
-    openChat({
+    toggleGroupCallPanel({ force: true });
+    openChatWithInfo({
       id,
     });
     onClose();
