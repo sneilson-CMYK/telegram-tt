@@ -102,10 +102,6 @@ const AUTO_SCROLL_LABELS = {
   off: 'GroupCallAutoScrollOff', slow: 'GroupCallAutoScrollSlow', fast: 'GroupCallAutoScrollFast',
   pages: 'GroupCallAutoScrollPages',
 } as const;
-// Keys that work anywhere in the call window, except while typing
-const SHORTCUT_KEYS = {
-  mute: 'M', video: 'V', participants: 'P', chat: 'C', gallery: 'G', view: 'S', fullscreen: 'F',
-} as const;
 
 export type OwnProps = {
   groupCallId: string;
@@ -724,71 +720,6 @@ const GroupCall = ({
     handleOpenChat(peerId);
   });
 
-  // Holding Space speaks while muted, and lets go of the microphone again on release
-  const isPushToTalkRef = useRef(false);
-  const handleShortcutKeyDown = useLastCallback((e: KeyboardEvent) => {
-    if (e.ctrlKey || e.altKey || e.metaKey || isViewerOpen || isConfirmLeaveModalOpen) return;
-    if (checkIsTypingTarget(e.target)) return;
-
-    if (e.code === 'Space') {
-      e.preventDefault();
-      if (e.repeat || isPushToTalkRef.current || hasAudioStream || !canSelfUnmute) return;
-
-      isPushToTalkRef.current = true;
-      toggleGroupCallMute();
-      return;
-    }
-
-    if (e.repeat) return;
-
-    const canUsePanels = isLandscapeWithVideos;
-    const action = ({
-      KeyM: handleToggleMute,
-      KeyV: handleClickVideo,
-      KeyF: handleToggleFullscreen,
-      KeyP: canUsePanels ? handleToggleParticipantsPanel : undefined,
-      KeyC: canUsePanels ? handleToggleChatPanel : undefined,
-      KeyG: canUsePanels ? handleToggleGallery : undefined,
-      KeyS: canUsePanels ? handleToggleView : undefined,
-    } as Record<string, NoneToVoidFunction | undefined>)[e.code];
-    if (!action) return;
-
-    e.preventDefault();
-    action();
-  });
-
-  const releasePushToTalk = useLastCallback(() => {
-    if (!isPushToTalkRef.current) return;
-
-    isPushToTalkRef.current = false;
-    if (hasAudioStream) toggleGroupCallMute();
-  });
-
-  const handleShortcutKeyUp = useLastCallback((e: KeyboardEvent) => {
-    if (e.code !== 'Space' || !isPushToTalkRef.current) return;
-
-    // Space would also press a focused button
-    e.preventDefault();
-    releasePushToTalk();
-  });
-
-  useEffect(() => {
-    if (!isOpen) return undefined;
-
-    const ownerDocument = containerRef.current?.ownerDocument || document;
-    const ownerWindow = ownerDocument.defaultView || window;
-    ownerDocument.addEventListener('keydown', handleShortcutKeyDown);
-    ownerDocument.addEventListener('keyup', handleShortcutKeyUp);
-    ownerWindow.addEventListener('blur', releasePushToTalk);
-
-    return () => {
-      ownerDocument.removeEventListener('keydown', handleShortcutKeyDown);
-      ownerDocument.removeEventListener('keyup', handleShortcutKeyUp);
-      ownerWindow.removeEventListener('blur', releasePushToTalk);
-      releasePushToTalk();
-    };
-  }, [isOpen, pictureInPictureWindow, handleShortcutKeyDown, handleShortcutKeyUp, releasePushToTalk]);
-
   const handleToggleDataSaver = useLastCallback(() => {
     setIsDataSaver(!isDataSaver);
   });
@@ -976,11 +907,10 @@ const GroupCall = ({
   }
 
   function renderToolbarButton({
-    iconName, label, shortcut, badge, badgeClassName, className, isDisabled, onClick,
+    iconName, label, badge, badgeClassName, className, isDisabled, onClick,
   }: {
     iconName: IconName;
     label: string;
-    shortcut?: string;
     badge?: string;
     badgeClassName?: string;
     className?: string;
@@ -995,7 +925,7 @@ const GroupCall = ({
         noForcedUpperCase
         className={buildClassName(styles.toolbarButton, className)}
         disabled={isDisabled}
-        ariaLabel={shortcut ? lang('GroupCallShortcut', { action: label, key: shortcut }) : label}
+        ariaLabel={label}
         onClick={onClick}
       >
         <span className={styles.toolbarLabel}>{label}</span>
@@ -1058,10 +988,7 @@ const GroupCall = ({
                 size="tiny"
                 color="translucent"
                 className={styles.headerButton}
-                ariaLabel={lang('GroupCallShortcut', {
-                  action: lang(isSpeakerView ? 'GroupCallViewSpeaker' : 'GroupCallViewGallery'),
-                  key: SHORTCUT_KEYS.view,
-                })}
+                ariaLabel={lang(isSpeakerView ? 'GroupCallViewSpeaker' : 'GroupCallViewGallery')}
                 onClick={handleToggleView}
               >
                 {lang(isSpeakerView ? 'GroupCallViewSpeaker' : 'GroupCallViewGallery')}
@@ -1173,7 +1100,6 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: 'microphone',
                 label: lang(hasAudioStream ? 'CallMuteAudio' : 'CallUnmuteAudio'),
-                shortcut: SHORTCUT_KEYS.mute,
                 className: !hasAudioStream ? styles.toolbarButtonOff : undefined,
                 isDisabled: isConnecting,
                 onClick: handleToggleMute,
@@ -1181,7 +1107,6 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: hasVideo ? 'video' : 'video-stop',
                 label: lang(hasVideo ? 'CallStopVideo' : 'CallStartVideo'),
-                shortcut: SHORTCUT_KEYS.video,
                 className: !hasVideo ? styles.toolbarButtonOff : undefined,
                 isDisabled: isConnecting,
                 onClick: handleClickVideo,
@@ -1191,7 +1116,6 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: 'group',
                 label: lang('GroupCallParticipants'),
-                shortcut: SHORTCUT_KEYS.participants,
                 badge: lang.number(shownParticipantsCount),
                 className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
                 onClick: handleToggleParticipantsPanel,
@@ -1199,7 +1123,6 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: 'message',
                 label: lang('GroupCallChat'),
-                shortcut: SHORTCUT_KEYS.chat,
                 badge: chatUnreadTotal ? lang.number(chatUnreadTotal) : undefined,
                 badgeClassName: styles.toolbarBadgeUnread,
                 className: isChatPanelShown ? styles.toolbarButtonActive : undefined,
@@ -1208,7 +1131,6 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: isGalleryShown ? 'eye' : 'eye-crossed',
                 label: lang('GroupCallGallery'),
-                shortcut: SHORTCUT_KEYS.gallery,
                 className: isGalleryShown ? styles.toolbarButtonActive : undefined,
                 onClick: handleToggleGallery,
               })}
@@ -1565,11 +1487,6 @@ const GroupCall = ({
     </Modal>
   );
 };
-
-// Keys typed into a field are text, not shortcuts
-function checkIsTypingTarget(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
-}
 
 function checkIsSpeaking(participant?: TypeGroupCallParticipant) {
   return (participant?.amplitude || 0) > THRESHOLD;

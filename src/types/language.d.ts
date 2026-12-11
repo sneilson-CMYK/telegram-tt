@@ -5816,10 +5816,6 @@ export interface LangPairWithVariables<V = LangVariable> {
   'CreditsSummaryOptionsAbout': {
     'link': V;
   };
-  'GroupCallShortcut': {
-    'action': V;
-    'key': V;
-  };
   'GroupCallChatReplyTo': {
     'user': V;
   };
@@ -8100,11 +8096,6 @@ export interface LangKeyGroups {
     keys:
       | 'UsernameAlso';
     variables: 'usernames';
-  };
-  'action,key': {
-    keys:
-      | 'GroupCallShortcut';
-    variables: 'action' | 'key';
   };
   'id': {
     keys:

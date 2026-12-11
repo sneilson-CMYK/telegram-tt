@@ -4508,7 +4508,6 @@
 "GroupCallPopOut" = "Pop out";
 "GroupCallPopOutGallery" = "Pop out the gallery";
 "GroupCallDock" = "Put back";
-"GroupCallShortcut" = "{action} ({key})";
 "GroupCallVideoOptions" = "Video options";
 "GroupCallTileSize" = "Tile size";
 "GroupCallTileSmall" = "Small";
