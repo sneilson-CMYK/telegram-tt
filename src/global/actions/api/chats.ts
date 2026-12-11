@@ -25,6 +25,7 @@ import {
   CHAT_LIST_LOAD_SLICE,
   DEBUG,
   GLOBAL_SUGGESTED_CHANNELS_ID,
+  IS_CALL_DEBUG_ENABLED,
   RE_TG_LINK,
   SAVED_FOLDER_ID,
   SERVICE_NOTIFICATIONS_USER_ID,
@@ -4407,6 +4408,8 @@ addActionHandler('loadChatCallFlags', async (global, actions, payload): Promise<
   const flags = await callApi('fetchChatCallFlags', { chats });
 
   // TEMP DEBUG (missing video chat marks): which of the chats had outdated flags
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   const debugOutdated = (flags || []).flatMap((fresh) => {
     const stored = chats.find(({ id }) => id === fresh.id);
     if (!stored || fresh.isMin) return [];

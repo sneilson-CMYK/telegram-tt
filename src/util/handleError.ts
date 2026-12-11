@@ -1,10 +1,10 @@
-import { DEBUG } from '../config';
+import { DEBUG, IS_CALL_DEBUG_ENABLED } from '../config';
 import { isCurrentTabMaster } from './establishMultitabRole';
 import { throttle } from './schedulers';
 
 const DEBUG_ALERT_MSG = 'Shoot!\nSomething went wrong, please see the error details in Dev Tools Console.';
 // Off in this local copy: an alert stops the whole page until it is closed, a running call included.
-// Errors are written to the local diagnostics log instead.
+// With the call diagnostics built in (`CALL_DEBUG=1`), errors are written to their local log instead.
 const ARE_ERROR_ALERTS_ENABLED = false;
 // TEMP DEBUG: the local receiver of the call diagnostics (call-debug-receiver.py)
 const ERROR_REPORT_URL = 'http://127.0.0.1:8799/';
@@ -55,6 +55,8 @@ export function handleError(err: Error) {
 
 // TEMP DEBUG: only the error text and the code locations it came through, no message or chat data
 function reportErrorLocally(err: Error) {
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   try {
     const message = String(err?.message || err).slice(0, MAX_REPORTED_MESSAGE_LENGTH);
     const stack = typeof err?.stack === 'string'

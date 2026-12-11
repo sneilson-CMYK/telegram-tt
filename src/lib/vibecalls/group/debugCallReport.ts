@@ -1,5 +1,8 @@
 // TEMP DEBUG (black video tiles): while a group call runs, posts a technical snapshot of it to a local receiver
 // every few seconds. Carries states, counters and numeric ids only. To be removed once the cause is found.
+// Only a build made with `CALL_DEBUG=1` reports anything: otherwise every function here returns right away.
+import { IS_CALL_DEBUG_ENABLED } from '../../../config';
+
 const REPORT_URL = 'http://127.0.0.1:8799/';
 const REPORT_INTERVAL = 10000;
 const MAX_EVENTS = 200;
@@ -12,10 +15,14 @@ let layoutInfo: object | undefined;
 
 // What the call window last worked out about its tiles
 export function debugSetCallLayoutInfo(info: object) {
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   layoutInfo = { at: Date.now(), ...info };
 }
 
 export function debugGetCallLayoutInfo() {
+  if (!IS_CALL_DEBUG_ENABLED) return undefined;
+
   return layoutInfo;
 }
 
@@ -23,6 +30,8 @@ let counters: Record<string, number> = {};
 
 // Counts how often something happens between two reports
 export function debugCallCount(name: string) {
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   counters[name] = (counters[name] || 0) + 1;
 }
 
@@ -30,14 +39,20 @@ let uiInfo: object | undefined;
 
 // What the call window knows about the participants' videos
 export function debugSetCallUiInfo(info: object) {
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   uiInfo = info;
 }
 
 export function debugGetCallUiInfo() {
+  if (!IS_CALL_DEBUG_ENABLED) return undefined;
+
   return uiInfo;
 }
 
 export function debugCallEvent(message: string, data?: object) {
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   let details: string | undefined;
   if (data) {
     try {
@@ -52,6 +67,8 @@ export function debugCallEvent(message: string, data?: object) {
 }
 
 export function startDebugCallReports(buildSnapshot: () => Promise<object | undefined>) {
+  if (!IS_CALL_DEBUG_ENABLED) return;
+
   stopDebugCallReports();
   callStartedAt = Date.now();
 
@@ -70,7 +87,7 @@ export function startDebugCallReports(buildSnapshot: () => Promise<object | unde
 }
 
 export function stopDebugCallReports() {
-  if (reportInterval === undefined) return;
+  if (!IS_CALL_DEBUG_ENABLED || reportInterval === undefined) return;
 
   window.clearInterval(reportInterval);
   reportInterval = undefined;

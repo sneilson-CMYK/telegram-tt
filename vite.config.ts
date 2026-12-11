@@ -195,6 +195,8 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
     TG_TELEGRAM_API_HASH: telegramApiHash,
     TG_VAPID_KEY: env.VAPID_KEY || '',
     TG_TEST_SESSION: env.TEST_SESSION || '',
+    // TEMP DEBUG: `CALL_DEBUG=1` builds in the call diagnostics that post to a local receiver
+    TG_CALL_DEBUG: env.CALL_DEBUG === '1' ? '1' : '',
   });
 
   return {
@@ -216,7 +218,7 @@ export default defineConfig(async ({ mode }): Promise<UserConfig> => {
       },
     },
     server: {
-      host: '0.0.0.0',
+      host: 'localhost',
       port: 1234,
       strictPort: true,
       headers: responseHeaders,
