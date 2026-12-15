@@ -497,6 +497,13 @@ const GroupCall = ({
   const pinnedVideoKeys = useMemo(() => {
     return new Set(pinnedVideos.map(({ id, type }) => buildVideoKey(id, type)));
   }, [pinnedVideos]);
+  // A camera with a tile can also be pinned from the participants and the chat
+  const pinnableCameraIds = useMemo(() => {
+    return new Set(canPinVideo ? videoParticipants.filter(({ type }) => type === 'video').map(({ id }) => id) : []);
+  }, [canPinVideo, videoParticipants]);
+  const pinnedCameraIds = useMemo(() => {
+    return new Set(pinnedVideos.filter(({ type }) => type === 'video').map(({ id }) => id));
+  }, [pinnedVideos]);
   // In the speaker view the stage follows whoever talks, unless videos are pinned
   const [speakerId, setSpeakerId] = useState<string | undefined>();
   const speakerSwitchTimeRef = useRef(0);
@@ -822,6 +829,10 @@ const GroupCall = ({
     }
   });
 
+  const handleTogglePinnedCamera = useLastCallback((participantId: string) => {
+    handleTogglePinnedVideo({ id: participantId, type: 'video' });
+  });
+
   const handleOpenFirstPresentation = useLastCallback(() => {
     if (!firstPresentation) return;
 
@@ -899,9 +910,12 @@ const GroupCall = ({
         cameraPeerIds={chatCameraPeerIds}
         unreadCounts={chatUnreadCounts}
         peersWithMessages={chatPeersWithMessages}
+        pinnableCameraIds={pinnableCameraIds}
+        pinnedCameraIds={pinnedCameraIds}
         selectedPeerId={chatPeerId}
         onSelectPeer={setChatPeerId}
         onStepAside={handleStepAside}
+        onTogglePinCamera={handleTogglePinnedCamera}
       />
     );
   }
@@ -1287,6 +1301,9 @@ const GroupCall = ({
               <GroupCallParticipantList
                 panelOffset={panelOffset}
                 isLandscape={isLandscapeWithVideos}
+                pinnableCameraIds={pinnableCameraIds}
+                pinnedCameraIds={pinnedCameraIds}
+                onTogglePinCamera={handleTogglePinnedCamera}
               />
             )}
           </div>
@@ -1329,7 +1346,13 @@ const GroupCall = ({
         >
           <div className={buildClassName(styles.windowBody, styles.windowBodyScrollable, 'custom-scroll')}>
             <div className={styles.participants}>
-              <GroupCallParticipantList panelOffset={0} isLandscape />
+              <GroupCallParticipantList
+                panelOffset={0}
+                isLandscape
+                pinnableCameraIds={pinnableCameraIds}
+                pinnedCameraIds={pinnedCameraIds}
+                onTogglePinCamera={handleTogglePinnedCamera}
+              />
             </div>
           </div>
         </GroupCallFloatingWindow>

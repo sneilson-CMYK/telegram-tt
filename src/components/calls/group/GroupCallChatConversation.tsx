@@ -55,9 +55,12 @@ const DETECTED_ENTITY_TYPES = new Set<string>([
 
 type OwnProps = {
   peerId: string;
+  canPinCamera?: boolean;
+  isCameraPinned?: boolean;
   onBack: NoneToVoidFunction;
   // Called when something here needs the main window, which the call window then makes way for
   onStepAside: NoneToVoidFunction;
+  onTogglePinCamera: (peerId: string) => void;
 };
 
 type StateProps = {
@@ -81,6 +84,8 @@ type StateProps = {
 
 const GroupCallChatConversation = ({
   peerId,
+  canPinCamera,
+  isCameraPinned,
   user,
   hasChat,
   canPost,
@@ -95,6 +100,7 @@ const GroupCallChatConversation = ({
   editingMessage,
   onBack,
   onStepAside,
+  onTogglePinCamera,
 }: OwnProps & StateProps) => {
   const {
     sendMessage, editMessage, fetchChat, loadFullUser, markChatMessagesRead, openChat, openChatWithInfo,
@@ -206,7 +212,7 @@ const GroupCallChatConversation = ({
   });
 
   const handleKeyDown = useLastCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       submit();
       return;
@@ -256,6 +262,10 @@ const GroupCallChatConversation = ({
   const handleOpenProfile = useLastCallback(() => {
     openChatWithInfo({ id: peerId });
     onStepAside();
+  });
+
+  const handleTogglePinCamera = useLastCallback(() => {
+    onTogglePinCamera(peerId);
   });
 
   // The full chat can do what this panel cannot, such as paying for a message. The call keeps running behind it.
@@ -333,6 +343,17 @@ const GroupCallChatConversation = ({
             <Avatar peer={user} size="mini" />
             <FullNameTitle peer={user} className={styles.peerName} />
           </button>
+        )}
+        {canPinCamera && (
+          <Button
+            round
+            size="smaller"
+            color="translucent"
+            className={buildClassName(styles.backButton, isCameraPinned && styles.pinButtonActive)}
+            onClick={handleTogglePinCamera}
+            ariaLabel={lang(isCameraPinned ? 'GroupCallContextUnpinCamera' : 'GroupCallContextPinCamera')}
+            iconName={isCameraPinned ? 'unpin' : 'pin'}
+          />
         )}
         <Button
           round

@@ -201,7 +201,15 @@
   color: var(--color-text-secondary) !important;
 }
 
-.emojiButtonActive {
+// Pins the participant's camera to the stage
+.pinButton {
+  flex-shrink: 0;
+  margin-left: 0.25rem;
+  color: var(--color-text-secondary) !important;
+}
+
+.emojiButtonActive,
+.pinButtonActive {
   color: var(--color-primary) !important;
 }
 

@@ -1,4 +1,3 @@
-import type { FC } from '../../../lib/teact/teact';
 import { memo, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
@@ -20,6 +19,9 @@ import styles from './GroupCallParticipantList.module.scss';
 type OwnProps = {
   panelOffset: number;
   isLandscape: boolean;
+  pinnableCameraIds: Set<string>;
+  pinnedCameraIds: Set<string>;
+  onTogglePinCamera: (participantId: string) => void;
 };
 
 type StateProps = {
@@ -29,13 +31,16 @@ type StateProps = {
   idsWithMessagesKey: string;
 };
 
-const GroupCallParticipantList: FC<OwnProps & StateProps> = ({
+const GroupCallParticipantList = ({
   panelOffset,
   participants,
   participantsCount,
   idsWithMessagesKey,
   isLandscape,
-}) => {
+  pinnableCameraIds,
+  pinnedCameraIds,
+  onTogglePinCamera,
+}: OwnProps & StateProps) => {
   const {
     loadMoreGroupCallParticipants,
   } = getActions();
@@ -76,6 +81,9 @@ const GroupCallParticipantList: FC<OwnProps & StateProps> = ({
               teactOrderKey={orderedParticipantIds.indexOf(participantId)}
               participant={participants[participantId]}
               isCompact={isLandscape}
+              canPinCamera={pinnableCameraIds.has(participantId)}
+              isCameraPinned={pinnedCameraIds.has(participantId)}
+              onTogglePinCamera={onTogglePinCamera}
             />
           )
         ),

@@ -28,6 +28,9 @@ import styles from './GroupCallParticipant.module.scss';
 type OwnProps = {
   participant: TypeGroupCallParticipant;
   isCompact?: boolean;
+  canPinCamera?: boolean;
+  isCameraPinned?: boolean;
+  onTogglePinCamera: (participantId: string) => void;
 };
 
 type StateProps = {
@@ -37,7 +40,10 @@ type StateProps = {
 const GroupCallParticipant = ({
   participant,
   isCompact,
+  canPinCamera,
+  isCameraPinned,
   peer,
+  onTogglePinCamera,
 }: OwnProps & StateProps) => {
   const lang = useLang();
   const ref = useRef<HTMLDivElement>();
@@ -136,6 +142,8 @@ const GroupCallParticipant = ({
       )}
       <GroupCallParticipantMenu
         participant={participant}
+        canPinCamera={canPinCamera}
+        isCameraPinned={isCameraPinned}
         isDropdownOpen={isContextMenuOpen}
         anchor={contextMenuAnchor}
         getTriggerElement={getTriggerElement}
@@ -144,6 +152,7 @@ const GroupCallParticipant = ({
         getLayout={getLayout}
         onClose={handleContextMenuClose}
         onCloseAnimationEnd={handleContextMenuHide}
+        onTogglePinCamera={onTogglePinCamera}
         menuRef={menuRef}
       />
     </ListItem>
