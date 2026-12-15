@@ -398,6 +398,93 @@
   background: #e02828;
 }
 
+// Over the icon of a button that waits for the connection
+.toolbarSpinner {
+  position: absolute;
+  inset-block-start: 0.375rem;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+// One's hand is raised and the admins have been asked to let one speak
+.toolbarButtonRaised {
+  --button-text-color: #5eb5f7;
+}
+
+// Notes beside the call's title, such as the data saver being on
+.headerBadge {
+  flex-shrink: 0;
+
+  margin-left: 0.5rem;
+  padding: 0 0.5rem;
+  border-radius: 0.625rem;
+
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.headerStalledCameras {
+  overflow: hidden;
+  min-width: 0;
+  margin-left: 0.75rem;
+  white-space: nowrap;
+}
+
+// Over the top of the call window while the connection is down
+.connectionBanner {
+  position: absolute;
+  z-index: 6;
+  top: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+
+  max-width: calc(100% - 2rem);
+  padding: 0.25rem 0.375rem 0.25rem 0.625rem;
+  border-radius: 1.25rem;
+
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  color: #FFFFFF;
+  white-space: nowrap;
+
+  background: rgba(33, 33, 33, 0.92);
+  box-shadow: 0 0.125rem 0.5rem rgba(0, 0, 0, 0.4);
+}
+
+.connectionBannerLost {
+  background: rgba(176, 40, 40, 0.94);
+}
+
+.connectionBannerSpinner {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.connectionBannerIcon {
+  flex-shrink: 0;
+  font-size: 1.25rem;
+}
+
+.connectionBannerButton {
+  --button-text-color: #FFFFFF;
+  --button-background-color: rgba(255, 255, 255, 0.2);
+
+  flex-shrink: 0;
+  height: 1.5rem;
+}
+
 .leaveButton {
   --button-text-color: #FFFFFF;
   --button-background-color: #e02828;
@@ -459,7 +546,10 @@
   }
 }
 
+// The video layout stays the same while no camera is on, with a note in place of the videos
 .landscape {
+  --panel-width: 13.75rem;
+
   .panelWrapper {
     position: absolute;
     top: 0;
@@ -468,36 +558,17 @@
     transform: translateZ(0);
   }
 
-  &:not(.noVideoParticipants) {
-    --panel-width: 13.75rem;
-
-    &.withChat {
-      --panel-width: 22.5rem;
-    }
-
-    .panelHeader {
-      flex-wrap: wrap;
-      row-gap: 0.375rem;
-    }
-
-    .panelHeader .firstButton {
-      margin-right: 0.5rem;
-    }
+  &.withChat {
+    --panel-width: 22.5rem;
   }
 
-  &.noVideoParticipants {
-    .panelWrapper {
-      right: 0;
-      left: 50%;
-      transform: translateX(-50%);
+  .panelHeader {
+    flex-wrap: wrap;
+    row-gap: 0.375rem;
+  }
 
-      width: 100%;
-      max-width: max(50vw, 30rem);
-    }
-
-    :global(.modal-content) {
-      background: var(--group-call-panel-color);
-    }
+  .panelHeader .firstButton {
+    margin-right: 0.5rem;
   }
 }
 
@@ -551,10 +622,21 @@
   }
 }
 
+// Scrolls when it holds more than the window, as with many devices to pick from
 .optionsMenu {
   :global(.bubble) {
+    overflow-y: auto;
     min-width: 13rem;
+    max-width: 22rem;
+    max-height: calc(100dvh - 4rem);
   }
+}
+
+// A device's name can be long
+.deviceItem {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .menuHeading {

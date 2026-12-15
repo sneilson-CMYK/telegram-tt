@@ -3,7 +3,9 @@ import {
 } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type { ApiMessage, ApiPeer, ApiUser } from '../../../api/types';
+import type {
+  ApiMessage, ApiPeer, ApiSticker, ApiUser,
+} from '../../../api/types';
 import type { MessageList as MessageListType } from '../../../types';
 import { ApiMessageEntityTypes, MAIN_THREAD_ID } from '../../../api/types';
 
@@ -22,11 +24,14 @@ import {
 } from '../../../global/selectors';
 import { selectDraft, selectThreadReadState } from '../../../global/selectors/threads';
 import buildClassName from '../../../util/buildClassName';
+import captureEscKeyListener from '../../../util/captureEscKeyListener';
 import { formatStarsAsText } from '../../../util/localization/format';
+import { getCallChatDraft, setCallChatDraft } from './helpers/callChatDrafts';
 
 import useFlag from '../../../hooks/useFlag';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useWindow from '../../../hooks/useWindow';
 
 import Avatar from '../../common/Avatar';
 import FullNameTitle from '../../common/FullNameTitle';
@@ -109,7 +114,8 @@ const GroupCallChatConversation = ({
 
   const lang = useLang();
   const inputRef = useRef<HTMLTextAreaElement>();
-  const [text, setText] = useState('');
+  // What was typed here stays for the call, see `callChatDrafts`
+  const [text, setText] = useState(() => getCallChatDraft(peerId));
   const [isEmojiPickerOpen, openEmojiPicker, closeEmojiPicker] = useFlag();
 
   // The message menu drafts replies and starts edits in this chat, not in the one open in the main window
@@ -174,13 +180,20 @@ const GroupCallChatConversation = ({
     if (replyMessageId) focusInput();
   }, [replyMessageId, focusInput]);
 
-  const handleChange = useLastCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setText(e.currentTarget.value);
+  // What is typed is kept as the draft, except during an edit, which shows the message's text instead
+  const updateText = useLastCallback((newText: string) => {
+    setText(newText);
+    if (!editingMessage) setCallChatDraft(peerId, newText);
   });
 
+  const handleChange = useLastCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    updateText(e.currentTarget.value);
+  });
+
+  // The draft that was put aside for the edit comes back
   const cancelEdit = useLastCallback(() => {
     setEditingId({ messageId: undefined, messageList });
-    setText('');
+    setText(getCallChatDraft(peerId));
   });
 
   const cancelReply = useLastCallback(() => {
@@ -203,7 +216,7 @@ const GroupCallChatConversation = ({
     // The reply in the chat's draft goes with the message
     sendMessage({ text: trimmedText, messageList });
     if (replyMessage) resetDraftReplyInfo({ messageList });
-    setText('');
+    updateText('');
   });
 
   const handleSubmit = useLastCallback((e: React.FormEvent<HTMLFormElement>) => {
@@ -215,31 +228,35 @@ const GroupCallChatConversation = ({
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       submit();
-      return;
-    }
-
-    if (e.key === 'Escape') {
-      // Esc first drops what the composer is doing, without closing the call window
-      if (isEmojiPickerOpen) {
-        closeEmojiPicker();
-      } else if (editingMessage) {
-        cancelEdit();
-      } else if (replyMessage) {
-        cancelReply();
-      } else {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
     }
   });
+
+  // Esc drops what the composer is doing, one thing at a time, wherever the focus is in the call window. The call
+  // window may be in its own window, so the key is listened for in the document this chat is in.
+  const targetDocument = useWindow().document;
+  const hasComposerState = Boolean(isEmojiPickerOpen || editingMessage || replyMessage);
+  const handleEsc = useLastCallback(() => {
+    if (isEmojiPickerOpen) {
+      closeEmojiPicker();
+    } else if (editingMessage) {
+      cancelEdit();
+    } else if (replyMessage) {
+      cancelReply();
+    } else {
+      return false;
+    }
+    return undefined;
+  });
+  useEffect(() => (
+    hasComposerState ? captureEscKeyListener(handleEsc, targetDocument) : undefined
+  ), [hasComposerState, handleEsc, targetDocument]);
 
   const handleEmojiSelect = useLastCallback((emoji: string) => {
     const input = inputRef.current;
     const start = input?.selectionStart ?? text.length;
     const end = input?.selectionEnd ?? text.length;
     const newText = text.slice(0, start) + emoji + text.slice(end);
-    setText(newText);
+    updateText(newText);
     requestAnimationFrame(() => {
       if (!input) return;
       input.focus();
@@ -247,8 +264,9 @@ const GroupCallChatConversation = ({
     });
   });
 
-  const handleCustomEmojiSelect = useLastCallback(() => {
-    // Custom emoji need the main composer, which keeps them as entities
+  // Custom emoji need the main composer, which keeps them as entities. Here they go as the emoji they stand for.
+  const handleCustomEmojiSelect = useLastCallback((sticker: ApiSticker) => {
+    if (sticker.emoji) handleEmojiSelect(sticker.emoji);
   });
 
   const toggleEmojiPicker = useLastCallback(() => {

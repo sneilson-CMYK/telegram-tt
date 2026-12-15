@@ -1,17 +1,15 @@
-import {
-  memo, useCallback, useEffect, useMemo, useRef, useState,
-} from '../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../global';
+import { memo, useMemo } from '../../../lib/teact/teact';
+import { withGlobal } from '../../../global';
 
 import type { GroupCallConnectionState } from '../../../lib/vibecalls';
 
 import { selectActiveGroupCall, selectGroupCallParticipant } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
-import { vibrateShort } from '../../../util/vibrate';
 import { LOCAL_TGS_URLS } from '../../common/helpers/animatedAssets';
 
 import useLang from '../../../hooks/useLang';
 import usePreviousDeprecated from '../../../hooks/usePreviousDeprecated';
+import useGroupCallMicrophone from './hooks/useGroupCallMicrophone';
 
 import AnimatedIcon from '../../common/AnimatedIcon';
 import Button from '../../ui/Button';
@@ -33,8 +31,6 @@ type StateProps = {
   noAudioStream: boolean;
 };
 
-const REQUEST_TO_SPEAK_THROTTLE = 3000;
-const HOLD_TO_SPEAK_TIME = 200;
 const ICON_SIZE = 36;
 
 const MicrophoneButton = ({
@@ -44,25 +40,14 @@ const MicrophoneButton = ({
   isMuted,
   connectionState,
 }: OwnProps & StateProps) => {
-  const {
-    toggleGroupCallMute,
-    requestToSpeak,
-    playGroupCallSound,
-  } = getActions();
-
   const lang = useLang();
-  const muteMouseDownStateRef = useRef('up');
 
-  const [isRequestingToSpeak, setIsRequestingToSpeak] = useState(false);
   const isConnecting = connectionState !== 'connected';
-  const shouldRaiseHand = !canSelfUnmute && isMuted;
+  // The sound for being allowed to speak plays in the call window, which is there whichever button is shown
+  const {
+    shouldRaiseHand, isRequestingToSpeak, handleMouseDown, handleMouseUp,
+  } = useGroupCallMicrophone({ noAudioStream, canSelfUnmute, isMuted });
   const prevShouldRaiseHand = usePreviousDeprecated(shouldRaiseHand);
-
-  useEffect(() => {
-    if (prevShouldRaiseHand && !shouldRaiseHand) {
-      playGroupCallSound({ sound: 'allowTalk' });
-    }
-  }, [playGroupCallSound, prevShouldRaiseHand, shouldRaiseHand]);
 
   // Voice mini
   // unmuted -> muted [69, 99]
@@ -96,41 +81,6 @@ const MicrophoneButton = ({
 
   const animatedIconName = isRequestingToSpeak ? 'HandFilled' : 'VoiceMini';
 
-  const toggleMute = useCallback(() => {
-    vibrateShort();
-    toggleGroupCallMute();
-  }, [toggleGroupCallMute]);
-
-  const handleMouseDownMute = useCallback(() => {
-    if (shouldRaiseHand) {
-      if (isRequestingToSpeak) return;
-      vibrateShort();
-      requestToSpeak();
-      setIsRequestingToSpeak(true);
-      setTimeout(() => {
-        setIsRequestingToSpeak(false);
-      }, REQUEST_TO_SPEAK_THROTTLE);
-      return;
-    }
-    muteMouseDownStateRef.current = 'down';
-    if (noAudioStream) {
-      setTimeout(() => {
-        if (muteMouseDownStateRef.current === 'down') {
-          muteMouseDownStateRef.current = 'hold';
-          toggleMute();
-        }
-      }, HOLD_TO_SPEAK_TIME);
-    }
-  }, [isRequestingToSpeak, noAudioStream, requestToSpeak, shouldRaiseHand, toggleMute]);
-
-  const handleMouseUpMute = useCallback(() => {
-    if (shouldRaiseHand) {
-      return;
-    }
-    toggleMute();
-    muteMouseDownStateRef.current = 'up';
-  }, [shouldRaiseHand, toggleMute]);
-
   return (
     <Button
       round
@@ -141,8 +91,8 @@ const MicrophoneButton = ({
         !isConnecting && shouldRaiseHand && styles.mutedByAdmin,
         className,
       )}
-      onMouseDown={handleMouseDownMute}
-      onMouseUp={handleMouseUpMute}
+      onMouseDown={handleMouseDown}
+      onMouseUp={handleMouseUp}
       ariaLabel={lang(isMuted ? 'VoipUnmute' : 'VoipMute')}
       disabled={isConnecting}
     >

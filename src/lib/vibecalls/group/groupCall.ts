@@ -87,6 +87,13 @@ type GroupCallState = {
 };
 
 let state: GroupCallState | undefined;
+// The devices and the processing picked in the call's options. They outlast a call, and unset means the default.
+const mediaPreferences: {
+  microphoneId?: string;
+  cameraId?: string;
+  speakerId?: string;
+  isNoiseSuppressionOff?: boolean;
+} = {};
 // Requested layer height by `${userId}_${type}`; while unset, every remote video is requested at full height
 let requestedVideoHeights: Record<string, number> | undefined;
 let serializedRequestedVideoHeights: string | undefined;
@@ -576,6 +583,131 @@ export function toggleNoiseSuppression() {
   });
 }
 
+type AudioContextWithSink = AudioContext & { setSinkId?: (sinkId: string) => Promise<void> };
+
+export const CAN_CHOOSE_SPEAKER = typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
+
+// The devices and the processing picked in the call's options, for the streams taken from now on
+export function setGroupCallMediaPreferences(preferences: Partial<typeof mediaPreferences>) {
+  Object.assign(mediaPreferences, preferences);
+}
+
+// The others are heard through the call's audio context, which plays on the picked speaker
+async function applySpeakerPreference(audioContext: AudioContext, isChange?: boolean) {
+  const { speakerId } = mediaPreferences;
+  if (!CAN_CHOOSE_SPEAKER || (!speakerId && !isChange)) return;
+
+  try {
+    await (audioContext as AudioContextWithSink).setSinkId!(speakerId || '');
+  } catch (err) {
+    logGroupCall('speaker change failed', {
+      error: summarizeError(err),
+    });
+  }
+}
+
+export async function setGroupCallSpeaker(deviceId?: string) {
+  mediaPreferences.speakerId = deviceId;
+  if (state?.audioContext) await applySpeakerPreference(state.audioContext, true);
+}
+
+export function setGroupCallNoiseSuppression(isEnabled: boolean) {
+  mediaPreferences.isNoiseSuppressionOff = !isEnabled;
+
+  const track = state?.audioStream?.getAudioTracks()[0];
+  if (!track || !IS_NOISE_SUPPRESSION_SUPPORTED) return;
+
+  track.applyConstraints({ ...track.getConstraints(), noiseSuppression: isEnabled }).catch((err) => {
+    logGroupCall('noise suppression change failed', {
+      error: summarizeError(err),
+    });
+  });
+}
+
+// Takes one's own microphone from the picked device. While muted, the next unmute takes it.
+export async function switchGroupCallMicrophone(deviceId?: string) {
+  mediaPreferences.microphoneId = deviceId;
+  if (!state?.myId || !state.connection || !state.streams) return;
+
+  const { myId, connection } = state;
+  const oldStream = state.audioStream;
+  const sentStream = state.streams[myId]?.audio;
+  const sentTrack = sentStream?.getAudioTracks()[0];
+  const isSending = Boolean(oldStream && sentStream === oldStream && sentTrack?.enabled);
+
+  if (!isSending) {
+    // The microphone that was held for the next unmute is let go, and so is what measured its level
+    oldStream?.getTracks().forEach((track) => track.stop());
+    state.audioStream = undefined;
+    state.audioSource?.disconnect();
+    state.audioSource = undefined;
+    return;
+  }
+
+  const sender = connection.getSenders().find((l) => l.track?.id === sentTrack!.id);
+  if (!sender) return;
+
+  try {
+    state.audioStream = undefined;
+    const newStream: MediaStream = await getUserStream('audio');
+    if (!state || state.connection !== connection) {
+      newStream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    await sender.replaceTrack(newStream.getAudioTracks()[0]);
+    state.streams[myId].audio = newStream;
+
+    // One's own speaking level follows the new microphone
+    state.audioSource?.disconnect();
+    state.audioSource = undefined;
+    if (state.audioContext && state.audioAnalyser) {
+      const source = state.audioContext.createMediaStreamSource(newStream);
+      source.connect(state.audioAnalyser);
+      state.audioSource = source;
+    }
+
+    oldStream!.getTracks().forEach((track) => track.stop());
+    updateGroupCallStreams(myId);
+  } catch (err) {
+    if (state && !state.audioStream) state.audioStream = oldStream;
+    logGroupCall('microphone change failed', {
+      error: summarizeError(err),
+    });
+  }
+}
+
+// Takes one's own camera from the picked device. While the camera is off, the next one turned on is the picked one.
+export async function switchGroupCallCamera(deviceId?: string) {
+  mediaPreferences.cameraId = deviceId;
+  if (!state?.myId || !state.connection || !state.streams) return;
+
+  const { myId, connection } = state;
+  const oldTrack = state.streams[myId]?.video?.getVideoTracks()[0];
+  if (!oldTrack?.enabled) return;
+
+  const sender = connection.getSenders().find((l) => l.track?.id === oldTrack.id);
+  if (!sender) return;
+
+  try {
+    const newStream: MediaStream = await getUserStream('video');
+    if (!state || state.connection !== connection) {
+      newStream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    await sender.replaceTrack(newStream.getVideoTracks()[0]);
+    state.streams[myId].video = newStream;
+    state.facingMode = 'user';
+    oldTrack.stop();
+    updateGroupCallStreams(myId);
+  } catch (err) {
+    logGroupCall('camera change failed', {
+      error: summarizeError(err),
+    });
+  }
+}
+
 export function getUserStreams(userId: string) {
   return state?.streams?.[userId];
 }
@@ -617,15 +749,20 @@ async function getUserStream(streamType: StreamType, facing: VideoFacingModeEnum
     });
   }
 
+  // A picked device is only preferred: when it is gone, the browser takes another one instead of failing
+  const { microphoneId, cameraId, isNoiseSuppressionOff } = mediaPreferences;
   const media = await navigator.mediaDevices.getUserMedia({
     audio: streamType === 'audio' ? {
       // @ts-ignore
       ...(IS_ECHO_CANCELLATION_SUPPORTED && { echoCancellation: true }),
-      ...(IS_NOISE_SUPPRESSION_SUPPORTED && { noiseSuppression: true }),
+      ...(IS_NOISE_SUPPRESSION_SUPPORTED && { noiseSuppression: !isNoiseSuppressionOff }),
+      ...(microphoneId && { deviceId: { ideal: microphoneId } }),
     } : false,
-    video: streamType === 'video' ? {
+    video: streamType === 'video' ? (cameraId && facing === 'user' ? {
+      deviceId: { ideal: cameraId },
+    } : {
       facingMode: facing,
-    } : false,
+    }) : false,
   });
 
   if (state && streamType === 'audio') {
@@ -1628,8 +1765,16 @@ function initializeConnection(
         updateConnectionState('connecting');
       } else if (connection.iceConnectionState === 'disconnected') {
         updateConnectionState('reconnecting');
+      } else if (connectionState === 'failed') {
+        updateConnectionState('failed');
       }
     };
+    // The connection as a whole can fail while its ICE state still says it is reconnecting
+    connection.addEventListener('connectionstatechange', () => {
+      if (connection.connectionState === 'failed' && state?.connection === connection) {
+        updateConnectionState('failed');
+      }
+    });
   }
   connection.ontrack = handleTrack;
   connection.onnegotiationneeded = async () => {
@@ -1822,6 +1967,7 @@ export function joinGroupCall(
     lastMid: DEFAULT_MID,
   };
   startDebugCallReports(buildDebugCallSnapshot); // TEMP DEBUG
+  void applySpeakerPreference(audioContext);
 
   // Prepare microphone
   void getUserStream('audio').catch((err) => {

@@ -30,7 +30,7 @@ export type GalleryAutoScrollMode = 'off' | 'slow' | 'fast' | 'pages';
 export default function useGalleryAutoScroll(
   ref: ElementRef<HTMLElement>,
   isDisabled?: boolean,
-  mode: GalleryAutoScrollMode = 'slow',
+  mode: GalleryAutoScrollMode = 'off',
   // Changes when the gallery is put in another window, which makes it a new element
   windowKey?: Window,
 ) {
