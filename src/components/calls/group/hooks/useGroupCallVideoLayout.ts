@@ -5,7 +5,6 @@ import {
 } from '../../../../lib/teact/teact';
 
 import { GROUP_CALL_VIDEO_HEIGHTS, setGroupCallVideoHeights } from '../../../../lib/vibecalls';
-import { debugSetCallLayoutInfo } from '../../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
 
 import useLastCallback from '../../../../hooks/useLastCallback';
 import usePreviousDeprecated from '../../../../hooks/usePreviousDeprecated';
@@ -249,24 +248,6 @@ export default function useGroupCallVideoLayout({
       requestHeight(item, LOWEST_LAYER_HEIGHT);
     });
     middleLayerKeysRef.current = middleLayerKeys;
-
-    // TEMP DEBUG
-    const debugGridItems = layoutRef.current.filter((item) => !item.isRemoved && !item.isOnStage && !item.isRemounted);
-    debugSetCallLayoutInfo({
-      isLandscapeLayout,
-      onStage: layoutRef.current.filter((item) => !item.isRemoved && item.isOnStage).length,
-      inGrid: debugGridItems.length,
-      inPanel: layoutRef.current.filter((item) => !item.isRemoved && item.isRemounted).length,
-      withoutSize: layoutRef.current.filter((item) => !item.isRemoved && item.height <= 0).length,
-      gridVisible: debugGridItems
-        .filter((item) => displayHeights[buildVideoKey(item.participantId, item.type)] > 0).length,
-      gridScrollTop: Math.round(scrollTop),
-      gridViewportHeight: viewportHeight,
-      gridScrollHeight: gridContainer?.scrollHeight,
-      gridContentBottom: Math.round(Math.max(0, ...debugGridItems.map((item) => item.y + item.height))),
-      gridRowHeight: Math.round(debugGridItems[0]?.height || 0),
-      container: primaryContainer ? [primaryContainer.clientWidth, primaryContainer.clientHeight] : undefined,
-    });
 
     setGroupCallVideoHeights(displayHeights);
   });

@@ -18,10 +18,7 @@ import type {
 } from './hooks/useGroupCallVideoLayout';
 import { MAIN_THREAD_ID } from '../../../api/types';
 
-import {
-  getUserStreams, IS_SCREENSHARE_SUPPORTED, setGroupCallMediaPreferences, THRESHOLD,
-} from '../../../lib/vibecalls';
-import { debugCallCount, debugSetCallUiInfo } from '../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
+import { IS_SCREENSHARE_SUPPORTED, setGroupCallMediaPreferences, THRESHOLD } from '../../../lib/vibecalls';
 import {
   selectChat,
   selectChatLastMessageId,
@@ -318,28 +315,6 @@ const GroupCall = ({
   // The server's count runs behind in a busy call, and it never is less than the participants that are listed
   const shownParticipantsCount = Math.max(participantsCount, Object.keys(participants).length);
 
-  // TEMP DEBUG
-  useEffect(() => {
-    const list = Object.values(participants);
-    debugSetCallUiInfo({
-      participants: list.length,
-      serverCount: participantsCount,
-      camerasWaiting: list.filter(({
-        video, isSelf, isVideoJoined, isVideoActive, isVideoStalled,
-      }) => video && !isSelf && isVideoJoined && !isVideoActive && !isVideoStalled).length,
-      camerasStalled: stalledCamerasCount,
-      withVideo: list.filter(({ video }) => video).length,
-      videoNotJoined: list.filter(({ video, isVideoJoined, isSelf }) => video && !isVideoJoined && !isSelf).length,
-      videoPaused: list.filter(({ video }) => video?.isPaused).length,
-      withPresentation: list.filter(({ presentation }) => presentation).length,
-      tiles: videoParticipants.length,
-      tilesWithoutStream: videoParticipants.filter(({ id, type }) => {
-        const streams = getUserStreams(id);
-        return !(type === 'video' ? streams?.video : streams?.presentation);
-      }).map(({ id }) => id.slice(-4)),
-    });
-  }, [participants, videoParticipants, participantsCount, stalledCamerasCount]);
-
   const groupCallTitle = title || lang('VoipGroupVoiceChat');
   const membersString = lang('Participants', {
     count: lang.number(shownParticipantsCount),
@@ -563,19 +538,6 @@ const GroupCall = ({
 
   const canPinVideo = videoParticipants.length > 1 && !isMobile;
 
-  // TEMP DEBUG: how often the whole video area or the window is taken down and put back
-  useEffect(() => {
-    debugCallCount(isVideoLayout ? 'videoAreaShown' : 'videoAreaHidden');
-  }, [isVideoLayout]);
-  useEffect(() => {
-    debugCallCount(isOpen ? 'windowOpened' : 'windowClosed');
-  }, [isOpen]);
-  useEffect(() => {
-    debugCallCount('callWindowMount');
-    return () => {
-      debugCallCount('callWindowUnmount');
-    };
-  }, []);
   const canMagnifyVideo = isLandscapeLayout && videoParticipants.length > 1;
   const [activePanelTab, setActivePanelTab] = useState(PARTICIPANTS_TAB_INDEX);
   const [chatPeerId, setChatPeerId] = useState<string | undefined>();

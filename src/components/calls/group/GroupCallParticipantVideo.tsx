@@ -11,7 +11,6 @@ import { GROUP_CALL_DEFAULT_VOLUME } from '../../../config';
 import fastBlur from '../../../lib/fastBlur';
 import { requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { getUserStreams, THRESHOLD } from '../../../lib/vibecalls';
-import { debugCallCount } from '../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
 import { selectChat, selectUser } from '../../../global/selectors';
 import { IS_CANVAS_FILTER_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
@@ -165,14 +164,6 @@ const GroupCallParticipantVideo = ({
 
   useEffect(() => {
     setIsHidden(false);
-  }, []);
-
-  // TEMP DEBUG
-  useEffect(() => {
-    debugCallCount('tileMount');
-    return () => {
-      debugCallCount('tileUnmount');
-    };
   }, []);
 
   const [isLoading, setIsLoading] = useState(true);
