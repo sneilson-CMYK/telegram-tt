@@ -1,5 +1,4 @@
 import type { GalleryAutoScrollMode } from '../hooks/useGalleryAutoScroll';
-import type { VideoSplit } from '../hooks/useGroupCallVideoLayout';
 
 // How the call window was last arranged. Kept in this browser only, so that the next call opens the same way.
 const STORAGE_KEY = 'tt-group-call-layout';
@@ -29,8 +28,8 @@ export type CallLayoutPrefs = {
   // The size of the call's own always-on-top window when it was last closed
   popOutSize?: { width: number; height: number };
   isSpeakerView?: boolean;
-  // Where the gallery sits beside the pinned videos and how much of the room it takes, once the divider was moved
-  videoSplit?: VideoSplit;
+  // The height of the gallery below the pinned videos, once the divider was moved
+  galleryHeight?: number;
   tileSize?: CallTileSize;
   autoScroll?: GalleryAutoScrollMode;
   isDataSaver?: boolean;

@@ -232,17 +232,9 @@
 
 // The scrollbar takes room from the videos, so it is shown only when they do not fit
 .gridVideosScrollable {
-  overflow-y: scroll;
-}
-
-// The grid also covers the pinned videos, which take the pointer where it has no video
-.gridVideosWrapped {
-  pointer-events: none;
-}
-
-// Wrapped around the pinned videos, the gallery spans them, so only its tiles take clicks
-.galleryWrapped {
-  pointer-events: none;
+  overflow-x: scroll;
+  // At its ends, a touchpad does not go on to the previous page, which would leave the call
+  overscroll-behavior-x: contain;
 }
 
 .galleryWindow .gridVideos {
@@ -291,15 +283,6 @@
 
   &:hover::after {
     opacity: 0.75;
-  }
-}
-
-.videosSplitterVertical {
-  cursor: col-resize;
-
-  &::after {
-    width: 0.25rem;
-    height: 3rem;
   }
 }
 

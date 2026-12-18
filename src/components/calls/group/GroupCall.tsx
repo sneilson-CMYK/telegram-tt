@@ -14,7 +14,7 @@ import type { RegularLangKey } from '../../../types/language';
 import type { CallPanelPlace, CallTileSize } from './helpers/callLayoutPrefs';
 import type { GalleryAutoScrollMode } from './hooks/useGalleryAutoScroll';
 import type {
-  VideoGalleryMode, VideoLayout, VideoParticipant, VideoSplit,
+  VideoGalleryMode, VideoLayout, VideoParticipant,
 } from './hooks/useGroupCallVideoLayout';
 import { MAIN_THREAD_ID } from '../../../api/types';
 
@@ -66,7 +66,6 @@ import useGroupCallVideoLayout, { buildVideoKey, isSameVideo } from './hooks/use
 
 import Icon from '../../common/icons/Icon';
 import Button from '../../ui/Button';
-import Checkbox from '../../ui/Checkbox';
 import DropdownMenu from '../../ui/DropdownMenu';
 import FloatingActionButton from '../../ui/FloatingActionButton';
 import MenuItem from '../../ui/MenuItem';
@@ -323,8 +322,7 @@ const GroupCall = ({
     count: lang.number(shownParticipantsCount),
   }, { pluralValue: shownParticipantsCount });
 
-  const [isConfirmLeaveModalOpen, openConfirmLeaveModal, closeConfirmLeaveModal] = useFlag();
-  const [isEndGroupCallModal, setIsEndGroupCallModal] = useState(false);
+  const [isEndCallModalOpen, openEndCallModal, closeEndCallModal] = useFlag();
   const [shouldEndGroupCall, setShouldEndGroupCall] = useState(false);
 
   const hasVideo = meParticipant?.hasVideoStream;
@@ -419,11 +417,6 @@ const GroupCall = ({
     };
   }, [isConnectionLost, rejoin]);
 
-  const handleCloseConfirmLeaveModal = useLastCallback(() => {
-    closeConfirmLeaveModal();
-    setIsEndGroupCallModal(false);
-  });
-
   const handleToggleFullscreen = useLastCallback(() => {
     if (!containerRef.current || isMobile) return;
 
@@ -477,21 +470,28 @@ const GroupCall = ({
     connectToActiveGroupCall();
   }, [connectToActiveGroupCall, groupCallId]);
 
-  // Everyone is asked before leaving; admins can also end the call for all there
-  const handleLeaveGroupCall = useLastCallback(() => {
-    if (!isConfirmLeaveModalOpen) {
-      openConfirmLeaveModal();
-      return;
-    }
+  const leave = useLastCallback((shouldDiscard: boolean) => {
+    if (isLeaving) return;
+
     playGroupCallSound({ sound: 'leave' });
+    setShouldEndGroupCall(shouldDiscard);
     setIsLeaving(true);
-    closeConfirmLeaveModal();
 
     // The window of its own has no closing animation to wait for
     if (isPoppedOut) {
       closePictureInPicture();
-      leaveGroupCall({ shouldDiscard: shouldEndGroupCall });
+      leaveGroupCall({ shouldDiscard });
     }
+  });
+
+  const handleLeaveGroupCall = useLastCallback(() => {
+    leave(false);
+  });
+
+  // Admins can end the call for everyone, which is asked about first
+  const handleEndGroupCall = useLastCallback(() => {
+    closeEndCallModal();
+    leave(true);
   });
 
   const handleTogglePopOut = useLastCallback(() => {
@@ -722,7 +722,7 @@ const GroupCall = ({
   const [magnifiedVideo, setMagnifiedVideo] = useState<VideoParticipant | undefined>();
   const [magnifiedVideoOriginStyle, setMagnifiedVideoOriginStyle] = useState<string | undefined>();
   const [videoAspectRatios, setVideoAspectRatios] = useState<Record<string, number>>({});
-  const [videoSplit, setVideoSplit] = useState<VideoSplit | undefined>(() => getCallLayoutPrefs().videoSplit);
+  const [galleryHeight, setGalleryHeight] = useState<number | undefined>(() => getCallLayoutPrefs().galleryHeight);
   const [tileSize, setTileSize] = useState<CallTileSize>(() => getCallLayoutPrefs().tileSize || 'medium');
   const [autoScrollMode, setAutoScrollMode] = useState<GalleryAutoScrollMode>(
     () => getCallLayoutPrefs().autoScroll || 'off',
@@ -753,6 +753,7 @@ const GroupCall = ({
     panelOffset,
     regions: videoRegions,
     handleGridScroll,
+    handleGridWheel,
   } = useGroupCallVideoLayout({
     primaryContainerRef: primaryVideoContainerRef,
     gridContainerRef: gridVideoContainerRef,
@@ -762,7 +763,7 @@ const GroupCall = ({
     pinnedVideos: stageVideos,
     magnifiedVideo,
     videoAspectRatios,
-    split: videoSplit,
+    galleryHeight,
     galleryMode,
     gridWindow: galleryWindow,
     tileScale: TILE_SCALES[tileSize],
@@ -781,28 +782,23 @@ const GroupCall = ({
   // Mouse, pen or touch. The moves are followed in the document the call window is in, which may be a pop-out window.
   const handleSplitterPointerDown = useLastCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const container = primaryVideoContainerRef.current;
-    const { orientation } = videoRegions;
-    if (!container || !orientation || e.button !== 0) return;
+    if (!container || e.button !== 0) return;
 
     e.preventDefault();
 
     const { ownerDocument } = container;
-    let lastSplit: VideoSplit | undefined;
+    let lastHeight: number | undefined;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
-      const rect = container.getBoundingClientRect();
-      const ratio = orientation === 'bottom'
-        ? (rect.bottom - moveEvent.clientY) / rect.height
-        : (rect.right - moveEvent.clientX) / rect.width;
-      lastSplit = { orientation, ratio: Math.min(Math.max(ratio, 0), 1) };
-      setVideoSplit(lastSplit);
+      lastHeight = Math.max(0, Math.round(container.getBoundingClientRect().bottom - moveEvent.clientY));
+      setGalleryHeight(lastHeight);
     };
 
     const handlePointerUp = () => {
       ownerDocument.removeEventListener('pointermove', handlePointerMove);
       ownerDocument.removeEventListener('pointerup', handlePointerUp);
       ownerDocument.removeEventListener('pointercancel', handlePointerUp);
-      if (lastSplit) updateCallLayoutPrefs({ videoSplit: lastSplit });
+      if (lastHeight !== undefined) updateCallLayoutPrefs({ galleryHeight: lastHeight });
     };
 
     ownerDocument.addEventListener('pointermove', handlePointerMove);
@@ -811,8 +807,8 @@ const GroupCall = ({
   });
 
   const handleSplitterReset = useLastCallback(() => {
-    setVideoSplit(undefined);
-    updateCallLayoutPrefs({ videoSplit: undefined });
+    setGalleryHeight(undefined);
+    updateCallLayoutPrefs({ galleryHeight: undefined });
   });
 
   const handleOpenChat = useLastCallback((peerId: string) => {
@@ -1320,10 +1316,7 @@ const GroupCall = ({
               defaultWidth={GALLERY_WINDOW_WIDTH}
               defaultHeight={GALLERY_WINDOW_HEIGHT}
               defaultCorner="bottomLeft"
-              className={buildClassName(
-                isGalleryFloating && styles.galleryWindow,
-                videoRegions.isGridWrapped && styles.galleryWrapped,
-              )}
+              className={isGalleryFloating ? styles.galleryWindow : undefined}
               ownWindowClassName={rootClassName}
               onDock={handleDockGallery}
               onClose={handleHideGallery}
@@ -1334,11 +1327,11 @@ const GroupCall = ({
                   styles.gridVideos,
                   'custom-scroll',
                   videoRegions.isGridScrollable && styles.gridVideosScrollable,
-                  videoRegions.isGridWrapped && styles.gridVideosWrapped,
                 )}
                 ref={gridVideoContainerRef}
                 teactFastList
                 onScroll={handleGridScroll}
+                onWheel={handleGridWheel}
               >
                 {renderVideos(checkIsGridVideo)}
               </div>
@@ -1350,10 +1343,7 @@ const GroupCall = ({
             )}
             {videoRegions.splitterStyle && (
               <div
-                className={buildClassName(
-                  styles.videosSplitter,
-                  videoRegions.orientation === 'right' && styles.videosSplitterVertical,
-                )}
+                className={styles.videosSplitter}
                 style={videoRegions.splitterStyle}
                 onPointerDown={handleSplitterPointerDown}
                 onDoubleClick={handleSplitterReset}
@@ -1542,6 +1532,14 @@ const GroupCall = ({
                 )}
                 <MenuSeparator />
                 <GroupCallDeviceOptions />
+                {isAdmin && (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem icon="phone-discard" destructive onClick={openEndCallModal}>
+                      {lang('VoipGroupEndChat')}
+                    </MenuItem>
+                  </>
+                )}
               </DropdownMenu>
               <Button
                 fluid
@@ -1834,25 +1832,17 @@ const GroupCall = ({
       )}
 
       <Modal
-        isOpen={isConfirmLeaveModalOpen}
-        onClose={handleCloseConfirmLeaveModal}
+        isOpen={isEndCallModalOpen}
+        onClose={closeEndCallModal}
         className="error"
-        title={lang(isEndGroupCallModal ? 'VoipGroupEndAlertTitle' : 'VoipGroupLeaveAlertTitle')}
+        title={lang('VoipGroupEndAlertTitle')}
       >
-        <p>{lang(isEndGroupCallModal ? 'VoipGroupEndAlertText' : 'VoipGroupLeaveAlertText')}</p>
-        {!isEndGroupCallModal && isAdmin && (
-          <Checkbox
-            className="dialog-checkbox"
-            label={lang('VoipGroupEndChat')}
-            checked={shouldEndGroupCall}
-            onCheck={setShouldEndGroupCall}
-          />
-        )}
+        <p>{lang('VoipGroupEndAlertText')}</p>
         <div className="dialog-buttons">
-          <Button isText className="confirm-dialog-button" onClick={handleLeaveGroupCall}>
-            {lang(isEndGroupCallModal ? 'VoipGroupEnd' : 'VoipGroupLeave')}
+          <Button isText className="confirm-dialog-button" onClick={handleEndGroupCall}>
+            {lang('VoipGroupEnd')}
           </Button>
-          <Button isText className="confirm-dialog-button" onClick={handleCloseConfirmLeaveModal}>
+          <Button isText className="confirm-dialog-button" onClick={closeEndCallModal}>
             {lang('Cancel')}
           </Button>
         </div>

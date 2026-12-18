@@ -323,7 +323,7 @@ const GroupCallParticipantVideo = ({
               round
               size="smaller"
               ripple
-              color="translucent"
+              color="dark"
               className={styles.button}
               ariaLabel={lang('SendMessage')}
               onClick={handleClickChat}
@@ -335,7 +335,7 @@ const GroupCallParticipantVideo = ({
               round
               size="smaller"
               ripple
-              color="translucent"
+              color="dark"
               className={styles.button}
               ariaLabel={lang('MediaZoomIn')}
               onClick={handleClickMagnify}
@@ -347,7 +347,7 @@ const GroupCallParticipantVideo = ({
               round
               size="smaller"
               ripple
-              color="translucent"
+              color="dark"
               className={styles.button}
               ariaLabel={lang(isPinned ? 'GroupCallContextUnpinCamera' : 'GroupCallContextPinCamera')}
               onClick={handleClickPin}

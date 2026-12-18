@@ -7,9 +7,9 @@ import { requestMeasure, requestMutation } from '../../../../lib/fasterdom/faste
 const IDLE_DELAY = 6000;
 // In CSS pixels per second
 const SCROLL_SPEEDS = { slow: 25, fast: 70 };
-// In page mode, how long each page stays before the next row of tiles comes to the top
+// In page mode, how long each page stays before the next tiles come to the left
 const PAGE_DURATION = 8000;
-// How long the gallery rests at its top and at its bottom
+// How long the gallery rests at each of its ends
 const END_PAUSE = 4000;
 // A gallery that can scroll less than this stays still
 const MIN_SCROLL_RANGE = 8;
@@ -17,15 +17,15 @@ const MIN_SCROLL_RANGE = 8;
 const MAX_FRAME_GAP = 100;
 // A gallery found further than this from where it was put has been moved by something else
 const POSITION_TOLERANCE = 2;
-// In page mode, the space kept above the row that comes to the top
+// In page mode, the space kept before the tile that comes to the left
 const PAGE_GAP = 4;
 
 const INTERACTION_EVENTS = ['wheel', 'pointerdown', 'pointermove', 'touchstart', 'keydown'] as const;
 
 export type GalleryAutoScrollMode = 'off' | 'slow' | 'fast' | 'pages';
 
-// Scrolls the gallery to its bottom and back up while nobody touches it, so that every video comes into sight: slowly
-// and smoothly, or a page at a time with whole rows of tiles. Moving the mouse over the gallery, scrolling it or
+// Scrolls the gallery to its end and back while nobody touches it, so that every video comes into sight: slowly and
+// smoothly, or a page at a time starting with a whole tile. Moving the mouse over the gallery, scrolling it or
 // clicking in it stops it for a while.
 export default function useGalleryAutoScroll(
   ref: ElementRef<HTMLElement>,
@@ -46,7 +46,7 @@ export default function useGalleryAutoScroll(
     const ownerWindow = element.ownerDocument.defaultView || window;
     let direction = 1;
     let position: number | undefined;
-    let writtenTop: number | undefined;
+    let writtenLeft: number | undefined;
     let lastFrameTime: number | undefined;
     let frameId: number | undefined;
     let timeoutId: number | undefined;
@@ -83,33 +83,33 @@ export default function useGalleryAutoScroll(
           return;
         }
 
-        const maxTop = element.scrollHeight - element.clientHeight;
-        if (maxTop < MIN_SCROLL_RANGE) {
+        const maxLeft = element.scrollWidth - element.clientWidth;
+        if (maxLeft < MIN_SCROLL_RANGE) {
           waitFor(END_PAUSE);
           return;
         }
 
-        const currentTop = element.scrollTop;
-        if (position === undefined || writtenTop === undefined
-          || Math.abs(currentTop - writtenTop) > POSITION_TOLERANCE) {
-          position = currentTop;
+        const currentLeft = element.scrollLeft;
+        if (position === undefined || writtenLeft === undefined
+          || Math.abs(currentLeft - writtenLeft) > POSITION_TOLERANCE) {
+          position = currentLeft;
         }
 
         const elapsed = lastFrameTime === undefined ? 0 : Math.min(time - lastFrameTime, MAX_FRAME_GAP);
         lastFrameTime = time;
-        position = Math.min(Math.max(position + direction * scrollSpeed * (elapsed / 1000), 0), maxTop);
+        position = Math.min(Math.max(position + direction * scrollSpeed * (elapsed / 1000), 0), maxLeft);
 
         // The screen shows whole device pixels only, so smaller steps would cost a frame for nothing
         const pixelRatio = ownerWindow.devicePixelRatio || 1;
-        const top = Math.round(position * pixelRatio) / pixelRatio;
-        if (top !== writtenTop) {
-          writtenTop = top;
+        const left = Math.round(position * pixelRatio) / pixelRatio;
+        if (left !== writtenLeft) {
+          writtenLeft = left;
           requestMutation(() => {
-            element.scrollTop = top;
+            element.scrollLeft = left;
           });
         }
 
-        const isAtEnd = direction > 0 ? position >= maxTop : position <= 0;
+        const isAtEnd = direction > 0 ? position >= maxLeft : position <= 0;
         if (isAtEnd) {
           direction = -direction;
           waitFor(END_PAUSE);
@@ -145,7 +145,7 @@ export default function useGalleryAutoScroll(
   }, [ref, isDisabled, mode, windowKey]);
 }
 
-// Every `PAGE_DURATION` the row cut off at the bottom comes to the top, or the gallery goes back to its top at the end
+// Every `PAGE_DURATION` the tile cut off at the right comes to the left, or the gallery goes back to its start at the end
 function turnPages(element: HTMLElement) {
   const ownerWindow = element.ownerDocument.defaultView || window;
   let timeoutId: number | undefined;
@@ -161,32 +161,37 @@ function turnPages(element: HTMLElement) {
     if (!element.isConnected) return;
 
     requestMeasure(() => {
-      const maxTop = element.scrollHeight - element.clientHeight;
-      if (maxTop < MIN_SCROLL_RANGE) {
+      const { scrollLeft, clientWidth } = element;
+      const maxLeft = element.scrollWidth - clientWidth;
+      if (maxLeft < MIN_SCROLL_RANGE) {
         schedule(PAGE_DURATION);
         return;
       }
 
-      const containerTop = element.getBoundingClientRect().top;
-      const viewBottom = element.scrollTop + element.clientHeight;
-      // Tops of the tile rows, in the gallery's scrolled content
-      const tops = Array.from(element.children)
+      const containerLeft = element.getBoundingClientRect().left;
+      const viewRight = scrollLeft + clientWidth;
+      // Where the tiles start and end, in the gallery's scrolled content
+      const cutTile = Array.from(element.children)
         .map((child) => {
           const rect = child.getBoundingClientRect();
-          return rect.height ? {
-            top: rect.top - containerTop + element.scrollTop,
-            bottom: rect.bottom - containerTop + element.scrollTop,
+          return rect.width ? {
+            left: rect.left - containerLeft + scrollLeft,
+            right: rect.right - containerLeft + scrollLeft,
           } : undefined;
         })
-        .filter(Boolean);
-      const cutRow = tops
-        .filter(({ top, bottom }) => bottom > viewBottom + POSITION_TOLERANCE)
-        .sort((a, b) => a.top - b.top)[0];
-      const isAtEnd = element.scrollTop >= maxTop - POSITION_TOLERANCE || !cutRow;
-      const nextTop = isAtEnd ? 0 : Math.min(Math.max(cutRow.top - PAGE_GAP, 0), maxTop);
+        .filter(Boolean)
+        .filter(({ right }) => right > viewRight + POSITION_TOLERANCE)
+        .sort((a, b) => a.left - b.left)[0];
+      const isAtEnd = scrollLeft >= maxLeft - POSITION_TOLERANCE || !cutTile;
+      let nextLeft = 0;
+      if (!isAtEnd) {
+        const tileLeft = cutTile.left - PAGE_GAP;
+        // A tile wider than the gallery is already at the left, and is passed a view at a time
+        nextLeft = Math.min(tileLeft > scrollLeft + POSITION_TOLERANCE ? tileLeft : viewRight, maxLeft);
+      }
 
       requestMutation(() => {
-        element.scrollTo({ top: nextTop, behavior: 'smooth' });
+        element.scrollTo({ left: nextLeft, behavior: 'smooth' });
       });
       schedule(PAGE_DURATION);
     });
