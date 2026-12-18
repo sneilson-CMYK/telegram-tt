@@ -567,6 +567,8 @@ const GroupCall = ({
   const isParticipantsFloating = isVideoLayout && participantsPlace === 'floating';
   const isChatFloating = isVideoLayout && chatPlace === 'floating';
   const isGalleryFloating = isVideoLayout && galleryPlace === 'floating';
+  // A floating window dragged out of the browser window goes on in a window of its own
+  const [galleryWindow, setGalleryWindow] = useState<Window>();
   const galleryMode: VideoGalleryMode = !isGalleryShown ? 'hidden' : isGalleryFloating ? 'floating' : 'docked';
 
   // The side panel shows what has not left it
@@ -750,6 +752,7 @@ const GroupCall = ({
     videoAspectRatios,
     split: videoSplit,
     galleryMode,
+    gridWindow: galleryWindow,
     tileScale: TILE_SCALES[tileSize],
     isDataSaver,
   });
@@ -759,8 +762,8 @@ const GroupCall = ({
     gridVideoContainerRef,
     !isOpen || !isVideoLayout || !isGalleryShown || Boolean(magnifiedVideo),
     autoScrollMode,
-    // The gallery is a new element in the call's own window
-    pictureInPictureWindow,
+    // The gallery is a new element in the call's own window, and moves into a window of its own when dragged out
+    galleryWindow || pictureInPictureWindow,
   );
 
   // Mouse, pen or touch. The moves are followed in the document the call window is in, which may be a pop-out window.
@@ -1347,8 +1350,10 @@ const GroupCall = ({
               defaultHeight={GALLERY_WINDOW_HEIGHT}
               defaultCorner="bottomLeft"
               className={isGalleryFloating ? styles.galleryWindow : undefined}
+              ownWindowClassName={rootClassName}
               onDock={handleDockGallery}
               onClose={handleHideGallery}
+              onOwnWindowChange={setGalleryWindow}
             >
               <div
                 className={buildClassName(styles.gridVideos, 'custom-scroll')}
@@ -1619,6 +1624,7 @@ const GroupCall = ({
               onClick={handleInviteMember}
             />
           )}
+          ownWindowClassName={rootClassName}
           onDock={handleDockParticipants}
           onClose={closeParticipantsWindow}
         >
@@ -1648,6 +1654,7 @@ const GroupCall = ({
           getDefaultInsetRight={getSidePanelWidth}
           minWidth={CHAT_WINDOW_MIN_WIDTH}
           minHeight={CHAT_WINDOW_MIN_HEIGHT}
+          ownWindowClassName={rootClassName}
           onDock={handleDockChat}
           onClose={closeChatWindow}
         >

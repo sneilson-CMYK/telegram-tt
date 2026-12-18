@@ -6,12 +6,14 @@ import {
 import type { CallWindowRect } from './helpers/callLayoutPrefs';
 
 import buildClassName from '../../../util/buildClassName';
+import { getPageBackgroundColor, mirrorDocument } from '../../../util/documentPictureInPicture';
 import { getCallLayoutPrefs, updateCallLayoutPrefs } from './helpers/callLayoutPrefs';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
 import Button from '../../ui/Button';
+import Portal from '../../ui/Portal';
 
 import styles from './GroupCallFloatingWindow.module.scss';
 
@@ -53,6 +55,16 @@ type Bounds = {
   maxBottom: number;
 };
 
+// A window of the system, which can be put anywhere on the screen or on another screen
+type OwnWindow = {
+  window: Window;
+  // Where the content goes in it
+  container: HTMLDivElement;
+  // Settles once the window has the app's styles
+  ready: Promise<void>;
+  close: NoneToVoidFunction;
+};
+
 type OwnProps = {
   // Its place and size are remembered under this name
   id: string;
@@ -73,10 +85,14 @@ type OwnProps = {
   minWidth?: number;
   minHeight?: number;
   className?: string;
+  // The class of the call window, which the content keeps in a window of its own
+  ownWindowClassName?: string;
   headerActions?: TeactNode;
   children: TeactNode;
   onDock: NoneToVoidFunction;
   onClose: NoneToVoidFunction;
+  // Tells which window of its own the content is in, once it has moved there or back
+  onOwnWindowChange?: (ownWindow?: Window) => void;
 };
 
 const GroupCallFloatingWindow = ({
@@ -93,19 +109,30 @@ const GroupCallFloatingWindow = ({
   minWidth = DEFAULT_MIN_WIDTH,
   minHeight = DEFAULT_MIN_HEIGHT,
   className,
+  ownWindowClassName,
   headerActions,
   children,
   onDock,
   onClose,
+  onOwnWindowChange,
 }: OwnProps) => {
   const lang = useLang();
   const ref = useRef<HTMLDivElement>();
+  // The content is rendered through a portal into this element, or into a window of its own, and keeps its state and
+  // its playing videos when it moves between them
+  const [contentAnchor, setContentAnchor] = useState<HTMLDivElement>();
 
   const [rect, setRect] = useState<CallWindowRect | undefined>(() => getCallLayoutPrefs().rects?.[id]);
   const [zIndex, setZIndex] = useState(() => {
     topZIndex++;
     return topZIndex;
   });
+
+  // A window that is dragged out of the browser window becomes a window of its own: `ownWindowRef` from the moment it
+  // opens, `ownWindow` once it has the app's styles and takes the content. Closing it brings the content back.
+  const ownWindowRef = useRef<OwnWindow>();
+  const [ownWindow, setOwnWindow] = useState<OwnWindow>();
+  const isInOwnWindow = Boolean(ownWindow) && isFloating && !isHidden;
 
   // The window stays inside the call window, which may be larger than the element the window is positioned in.
   // Both are measured in the coordinates of that element.
@@ -231,6 +258,41 @@ const GroupCallFloatingWindow = ({
     };
   }, [isFloating, fitRect]);
 
+  useLayoutEffect(() => {
+    if (!ownWindow) return;
+
+    ownWindow.window.document.title = title;
+    ownWindow.container.className = buildClassName(ownWindowClassName, styles.ownWindow, className);
+  }, [ownWindow, title, ownWindowClassName, className]);
+
+  const handleUnmount = useLastCallback(() => {
+    ownWindowRef.current?.close();
+    onOwnWindowChange?.(undefined);
+  });
+  useEffect(() => handleUnmount, [handleUnmount]);
+
+  const tearOff = useLastCallback((left: number, top: number) => {
+    const newOwnWindow = openOwnWindow(title, left, top, rect!.width, rect!.height, () => {
+      if (ownWindowRef.current === newOwnWindow) ownWindowRef.current = undefined;
+      setOwnWindow((current) => (current === newOwnWindow ? undefined : current));
+    });
+    if (!newOwnWindow) return undefined;
+
+    ownWindowRef.current?.close();
+    ownWindowRef.current = newOwnWindow;
+    newOwnWindow.ready.then(() => {
+      if (ownWindowRef.current === newOwnWindow) setOwnWindow(newOwnWindow);
+    }, newOwnWindow.close);
+
+    return newOwnWindow.window;
+  });
+
+  // The content has moved into its own window or back. The window it left closes once it is empty.
+  const handleContentAdopt = useLastCallback(() => {
+    onOwnWindowChange?.(isInOwnWindow ? ownWindow.window : undefined);
+    if (ownWindow && !isInOwnWindow) ownWindow.close();
+  });
+
   const bringToFront = useLastCallback(() => {
     if (zIndex === topZIndex) return;
 
@@ -254,6 +316,14 @@ const GroupCallFloatingWindow = ({
     const startRect = rect;
     const { clientX: startX, clientY: startY, pointerId } = e;
     const { ownerDocument } = element;
+    const ownerWindow = ownerDocument.defaultView || window;
+    const elementRect = element.getBoundingClientRect();
+    // Where the window was taken, which a window of its own keeps under the pointer
+    const grabX = startX - elementRect.left;
+    const grabY = startY - elementRect.top;
+    // The browser lets a page open a window only shortly after a click, so a drag tries once
+    let canTearOff = mode === 'move';
+    let ownWindowMoved: Window | undefined;
     const handle = e.target as Element;
     try {
       // Keeps the moves coming when the pointer leaves the window, as over a video
@@ -263,6 +333,19 @@ const GroupCallFloatingWindow = ({
     }
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
+      const left = moveEvent.screenX - grabX;
+      const top = moveEvent.screenY - grabY;
+      if (ownWindowMoved) {
+        if (!ownWindowMoved.closed) ownWindowMoved.moveTo(left, top);
+        return;
+      }
+
+      if (canTearOff && checkIsAtWindowEdge(moveEvent, ownerWindow)) {
+        canTearOff = false;
+        ownWindowMoved = tearOff(left, top);
+        if (ownWindowMoved) return;
+      }
+
       const deltaX = moveEvent.clientX - startX;
       const deltaY = moveEvent.clientY - startY;
 
@@ -311,7 +394,7 @@ const GroupCallFloatingWindow = ({
       className={buildClassName(
         styles.root,
         isFloating && styles.floating,
-        isFloating && isHidden && styles.hidden,
+        isFloating && (isHidden || isInOwnWindow) && styles.hidden,
         className,
       )}
       style={buildStyle()}
@@ -341,7 +424,16 @@ const GroupCallFloatingWindow = ({
           />
         </div>
       )}
-      {children}
+      <div ref={setContentAnchor} className={styles.content} />
+      {contentAnchor && (
+        <Portal
+          containerElement={isInOwnWindow ? ownWindow.container : contentAnchor}
+          className={styles.content}
+          onAdopt={handleContentAdopt}
+        >
+          <>{children}</>
+        </Portal>
+      )}
       {isFloating && RESIZE_HANDLES.map(({ name, edges }) => (
         <div
           key={name}
@@ -353,6 +445,54 @@ const GroupCallFloatingWindow = ({
     </div>
   );
 };
+
+// The pointer is at an edge of the browser window or past it, as on another screen
+function checkIsAtWindowEdge(e: PointerEvent, ownerWindow: Window) {
+  return e.clientX <= 0 || e.clientY <= 0
+    || e.clientX >= ownerWindow.innerWidth - 1 || e.clientY >= ownerWindow.innerHeight - 1;
+}
+
+// Opens a window of the system with the given outer place and inner size. A blocked window gives `undefined`.
+function openOwnWindow(
+  title: string, left: number, top: number, width: number, height: number, onClose: NoneToVoidFunction,
+): OwnWindow | undefined {
+  const features = [
+    'popup', `left=${Math.round(left)}`, `top=${Math.round(top)}`,
+    `width=${Math.round(width)}`, `height=${Math.round(height)}`,
+  ].join(',');
+  const newWindow = window.open('', '', features);
+  if (!newWindow) return undefined;
+
+  const newDocument = newWindow.document;
+  newDocument.title = title;
+  const container = newDocument.createElement('div');
+  container.className = styles.ownWindow;
+  newDocument.body.appendChild(container);
+  const { ready, cleanup } = mirrorDocument(newWindow, getPageBackgroundColor(), true);
+
+  let isClosed = false;
+  const release = () => {
+    if (isClosed) return;
+
+    isClosed = true;
+    cleanup();
+    newWindow.removeEventListener('pagehide', release);
+    window.removeEventListener('pagehide', close);
+    onClose();
+  };
+  // A reload or a closed app takes the content away, so the window goes with it
+  function close() {
+    release();
+    if (!newWindow!.closed) newWindow!.close();
+  }
+
+  newWindow.addEventListener('pagehide', release);
+  window.addEventListener('pagehide', close);
+
+  return {
+    window: newWindow, container, ready, close,
+  };
+}
 
 // The closest of the targets within `SNAP_DISTANCE`, or the value itself
 function snap(value: number, targets: number[]) {
