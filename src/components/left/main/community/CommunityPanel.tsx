@@ -25,6 +25,7 @@ import { isUserId } from '../../../../util/entities/ids';
 import { ChatAnimationTypes } from '../hooks';
 
 import { useShallowSelector } from '../../../../hooks/data/useSelector';
+import useChatCallsPolling from '../../../../hooks/polling/useChatCallsPolling';
 import useFlag from '../../../../hooks/useFlag';
 import useHistoryBack from '../../../../hooks/useHistoryBack';
 import useInfiniteScroll from '../../../../hooks/useInfiniteScroll';
@@ -192,6 +193,7 @@ const CommunityPanel = ({
   ], [filteredPeers]);
 
   const [viewportIds, getMore] = useInfiniteScroll(undefined, listedPeerIds, undefined, COMMUNITY_CHATS_SLICE);
+  useChatCallsPolling(listedPeerIds, viewportIds, Boolean(isOpen));
 
   // The viewport is a prefix of the concatenated groups, so each section stays contiguous
   const viewportSections = useMemo(() => {

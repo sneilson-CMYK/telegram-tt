@@ -528,7 +528,12 @@ const Chat = ({
           )}
         </div>
         {hasActiveCall && (
-          <ChatCallStatus isMobile={isMobile} isSelected={isSelected} isActive={withInterfaceAnimations} />
+          <ChatCallStatus
+            chatId={chatId}
+            isMobile={isMobile}
+            isSelected={isSelected}
+            isActive={withInterfaceAnimations}
+          />
         )}
       </div>
       <div className={buildClassName('info', isTagsMode && 'has-tags')}>
