@@ -21,6 +21,8 @@ export type CallLayoutPrefs = {
   galleryPlace?: CallPanelPlace;
   isParticipantsWindowOpen?: boolean;
   isChatWindowOpen?: boolean;
+  // Whether the side panel was left open. Closed, it leaves its width to the videos.
+  isSidebarOpen?: boolean;
   rects?: Record<string, CallWindowRect>;
   isSpeakerView?: boolean;
   // Where the gallery sits beside the pinned videos and how much of the room it takes, once the divider was moved

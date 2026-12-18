@@ -176,7 +176,7 @@ const GroupCall = ({
   const { isMobile, isLandscape } = useAppLayout();
 
   const [isFullscreen, openFullscreen, closeFullscreen] = useFlag();
-  const [isSidebarOpen, openSidebar, closeSidebar] = useFlag(true);
+  const [isSidebarOpen, openSidebar, closeSidebar] = useFlag(getCallLayoutPrefs().isSidebarOpen ?? true);
   const [isSpeakerView, enableSpeakerView, disableSpeakerView] = useFlag(getCallLayoutPrefs().isSpeakerView);
   // Cameras listed as on that bring no video can have no tiles
   const [shouldHideStalledCameras, setShouldHideStalledCameras] = useState(
@@ -431,9 +431,9 @@ const GroupCall = ({
 
   useEffect(() => {
     updateCallLayoutPrefs({
-      participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen,
+      participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen, isSidebarOpen,
     });
-  }, [participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen]);
+  }, [participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen, isSidebarOpen]);
 
   // The windows only float over the videos
   const isParticipantsFloating = isLandscapeWithVideos && participantsPlace === 'floating';
@@ -953,24 +953,122 @@ const GroupCall = ({
     <>
       {isLandscapeWithVideos && (
         <div className={styles.videos}>
-          <div className={styles.videosHeader}>
-            {!isMobile && (
-              <Button
-                round
-                size="smaller"
-                color="translucent"
-                onClick={handleToggleFullscreen}
-                className={buildClassName(styles.headerButton, styles.firstButton)}
-                ariaLabel={lang(isFullscreen ? 'AccExitFullscreen' : 'AccSwitchToFullscreen')}
-                iconName={isFullscreen ? 'smallscreen' : 'fullscreen'}
+          <div className={styles.videosContent} ref={primaryVideoContainerRef}>
+            <div className={styles.stageVideos} style={videoRegions.stageStyle} teactFastList>
+              {renderVideos(checkIsStageVideo)}
+            </div>
+            <GroupCallFloatingWindow
+              id="gallery"
+              title={lang('GroupCallGallery')}
+              isFloating={isGalleryFloating}
+              isHidden={!isGalleryShown}
+              dockedStyle={videoRegions.gridStyle}
+              defaultWidth={GALLERY_WINDOW_WIDTH}
+              defaultHeight={GALLERY_WINDOW_HEIGHT}
+              defaultCorner="bottomLeft"
+              className={isGalleryFloating ? styles.galleryWindow : undefined}
+              onDock={handleDockGallery}
+              onClose={handleHideGallery}
+            >
+              <div
+                className={buildClassName(
+                  styles.gridVideos,
+                  'custom-scroll',
+                  videoRegions.isGridScrollable && styles.gridVideosScrollable,
+                  videoRegions.isGridWrapped && styles.gridVideosWrapped,
+                )}
+                ref={gridVideoContainerRef}
+                teactFastList
+                onScroll={handleGridScroll}
+              >
+                {renderVideos(checkIsGridVideo)}
+              </div>
+            </GroupCallFloatingWindow>
+            {!isGalleryShown && !stageVideos.length && (
+              <div className={styles.videosHint}>{lang('GroupCallGalleryHidden')}</div>
+            )}
+            {videoRegions.splitterStyle && (
+              <div
+                className={buildClassName(
+                  styles.videosSplitter,
+                  videoRegions.orientation === 'right' && styles.videosSplitterVertical,
+                )}
+                style={videoRegions.splitterStyle}
+                onPointerDown={handleSplitterPointerDown}
+                onDoubleClick={handleSplitterReset}
               />
             )}
+            <GroupCallMagnifiedVideo
+              participant={magnifiedVideo && participants[magnifiedVideo.id]}
+              type={magnifiedVideo?.type}
+              originStyle={magnifiedVideoOriginStyle}
+              onClose={handleCloseMagnifiedVideo}
+            />
+          </div>
 
-            <h3 className={buildClassName(styles.title, styles.bigger)}>
-              {title || lang('VoipGroupVoiceChat')}
-            </h3>
+          <div className={styles.toolbar}>
+            <div className={styles.toolbarGroup}>
+              {!isMobile && (
+                <Button
+                  round
+                  size="smaller"
+                  color="translucent"
+                  onClick={handleToggleFullscreen}
+                  className={styles.headerButton}
+                  ariaLabel={lang(isFullscreen ? 'AccExitFullscreen' : 'AccSwitchToFullscreen')}
+                  iconName={isFullscreen ? 'smallscreen' : 'fullscreen'}
+                />
+              )}
 
-            <div className={styles.videosHeaderActions}>
+              <h3 className={buildClassName(styles.title, styles.toolbarTitle)}>
+                {title || lang('VoipGroupVoiceChat')}
+              </h3>
+            </div>
+            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupCenter)}>
+              {renderToolbarButton({
+                iconName: 'microphone',
+                label: lang(hasAudioStream ? 'CallMuteAudio' : 'CallUnmuteAudio'),
+                className: !hasAudioStream ? styles.toolbarButtonOff : undefined,
+                isDisabled: isConnecting,
+                onClick: handleToggleMute,
+              })}
+              {renderToolbarButton({
+                iconName: hasVideo ? 'video' : 'video-stop',
+                label: lang(hasVideo ? 'CallStopVideo' : 'CallStartVideo'),
+                className: !hasVideo ? styles.toolbarButtonOff : undefined,
+                isDisabled: isConnecting,
+                onClick: handleClickVideo,
+              })}
+              {renderToolbarButton({
+                iconName: 'group',
+                label: lang('GroupCallParticipants'),
+                badge: lang.number(shownParticipantsCount),
+                className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
+                onClick: handleToggleParticipantsPanel,
+              })}
+              {renderToolbarButton({
+                iconName: 'message',
+                label: lang('GroupCallChat'),
+                badge: chatUnreadTotal ? lang.number(chatUnreadTotal) : undefined,
+                badgeClassName: styles.toolbarBadgeUnread,
+                className: isChatPanelShown ? styles.toolbarButtonActive : undefined,
+                onClick: handleToggleChatPanel,
+              })}
+              {renderToolbarButton({
+                iconName: isGalleryShown ? 'eye' : 'eye-crossed',
+                label: lang('GroupCallGallery'),
+                className: isGalleryShown ? styles.toolbarButtonActive : undefined,
+                onClick: handleToggleGallery,
+              })}
+              {renderToolbarButton({
+                iconName: hasPresentation ? 'share-screen-stop' : 'share-screen',
+                label: lang(hasPresentation ? 'GroupCallScreenShareStop' : 'VoipChatStartScreenCapture'),
+                className: hasPresentation ? styles.toolbarButtonOff : styles.toolbarButtonShare,
+                isDisabled: isConnecting || !IS_SCREENSHARE_SUPPORTED,
+                onClick: handleToggleGroupCallPresentation,
+              })}
+            </div>
+            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupEnd)}>
               {isGalleryShown && !isGalleryFloating && (
                 <Button
                   round
@@ -1004,7 +1102,12 @@ const GroupCall = ({
                   onClick={handleTogglePopOut}
                 />
               )}
-              <DropdownMenu trigger={VideoOptionsButton} positionX="right" className={styles.optionsMenu}>
+              <DropdownMenu
+                trigger={VideoOptionsButton}
+                positionX="right"
+                positionY="bottom"
+                className={styles.optionsMenu}
+              >
                 <div className={styles.menuHeading}>{lang('GroupCallTileSize')}</div>
                 {TILE_SIZES.map((size) => (
                   <MenuItem
@@ -1044,105 +1147,6 @@ const GroupCall = ({
                   {lang('GroupCallHideStalledCameras')}
                 </MenuItem>
               </DropdownMenu>
-            </div>
-          </div>
-
-          <div className={styles.videosContent} ref={primaryVideoContainerRef}>
-            <div className={styles.stageVideos} style={videoRegions.stageStyle} teactFastList>
-              {renderVideos(checkIsStageVideo)}
-            </div>
-            <GroupCallFloatingWindow
-              id="gallery"
-              title={lang('GroupCallGallery')}
-              isFloating={isGalleryFloating}
-              isHidden={!isGalleryShown}
-              dockedStyle={videoRegions.gridStyle}
-              defaultWidth={GALLERY_WINDOW_WIDTH}
-              defaultHeight={GALLERY_WINDOW_HEIGHT}
-              defaultCorner="bottomLeft"
-              className={isGalleryFloating ? styles.galleryWindow : undefined}
-              onDock={handleDockGallery}
-              onClose={handleHideGallery}
-            >
-              <div
-                className={buildClassName(styles.gridVideos, 'custom-scroll')}
-                ref={gridVideoContainerRef}
-                teactFastList
-                onScroll={handleGridScroll}
-              >
-                {renderVideos(checkIsGridVideo)}
-              </div>
-            </GroupCallFloatingWindow>
-            {!isGalleryShown && !stageVideos.length && (
-              <div className={styles.videosHint}>{lang('GroupCallGalleryHidden')}</div>
-            )}
-            {videoRegions.splitterStyle && (
-              <div
-                className={buildClassName(
-                  styles.videosSplitter,
-                  videoRegions.orientation === 'right' && styles.videosSplitterVertical,
-                )}
-                style={videoRegions.splitterStyle}
-                onPointerDown={handleSplitterPointerDown}
-                onDoubleClick={handleSplitterReset}
-              />
-            )}
-            <GroupCallMagnifiedVideo
-              participant={magnifiedVideo && participants[magnifiedVideo.id]}
-              type={magnifiedVideo?.type}
-              originStyle={magnifiedVideoOriginStyle}
-              onClose={handleCloseMagnifiedVideo}
-            />
-          </div>
-
-          <div className={styles.toolbar}>
-            <div className={styles.toolbarGroup}>
-              {renderToolbarButton({
-                iconName: 'microphone',
-                label: lang(hasAudioStream ? 'CallMuteAudio' : 'CallUnmuteAudio'),
-                className: !hasAudioStream ? styles.toolbarButtonOff : undefined,
-                isDisabled: isConnecting,
-                onClick: handleToggleMute,
-              })}
-              {renderToolbarButton({
-                iconName: hasVideo ? 'video' : 'video-stop',
-                label: lang(hasVideo ? 'CallStopVideo' : 'CallStartVideo'),
-                className: !hasVideo ? styles.toolbarButtonOff : undefined,
-                isDisabled: isConnecting,
-                onClick: handleClickVideo,
-              })}
-            </div>
-            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupCenter)}>
-              {renderToolbarButton({
-                iconName: 'group',
-                label: lang('GroupCallParticipants'),
-                badge: lang.number(shownParticipantsCount),
-                className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
-                onClick: handleToggleParticipantsPanel,
-              })}
-              {renderToolbarButton({
-                iconName: 'message',
-                label: lang('GroupCallChat'),
-                badge: chatUnreadTotal ? lang.number(chatUnreadTotal) : undefined,
-                badgeClassName: styles.toolbarBadgeUnread,
-                className: isChatPanelShown ? styles.toolbarButtonActive : undefined,
-                onClick: handleToggleChatPanel,
-              })}
-              {renderToolbarButton({
-                iconName: isGalleryShown ? 'eye' : 'eye-crossed',
-                label: lang('GroupCallGallery'),
-                className: isGalleryShown ? styles.toolbarButtonActive : undefined,
-                onClick: handleToggleGallery,
-              })}
-              {renderToolbarButton({
-                iconName: hasPresentation ? 'share-screen-stop' : 'share-screen',
-                label: lang(hasPresentation ? 'GroupCallScreenShareStop' : 'VoipChatStartScreenCapture'),
-                className: hasPresentation ? styles.toolbarButtonOff : styles.toolbarButtonShare,
-                isDisabled: isConnecting || !IS_SCREENSHARE_SUPPORTED,
-                onClick: handleToggleGroupCallPresentation,
-              })}
-            </div>
-            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupEnd)}>
               <Button
                 fluid
                 size="smaller"

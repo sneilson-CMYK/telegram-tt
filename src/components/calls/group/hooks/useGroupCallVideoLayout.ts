@@ -12,8 +12,8 @@ import usePreviousDeprecated from '../../../../hooks/usePreviousDeprecated';
 import useResizeObserver from '../../../../hooks/useResizeObserver';
 import useThrottledCallback from '../../../../hooks/useThrottledCallback';
 
-const PADDING_HORIZONTAL = 10;
-const PADDING_VERTICAL = 8;
+const PADDING_HORIZONTAL = 6;
+const PADDING_VERTICAL = 6;
 const PREFERRED_PANEL_VIDEO_HEIGHT = 240;
 const MAX_PANEL_VIDEO_ASPECT_RATIO = 0.75;
 const DEFAULT_ASPECT_RATIO = 16 / 9;
@@ -30,6 +30,8 @@ const MIN_ROW_HEIGHT = 180;
 const MIN_FLOATING_ROW_HEIGHT = 96;
 const MAX_ROW_SCALE = 1.5;
 const FIT_SEARCH_ITERATIONS = 20;
+// Rows of different heights replace rows of one height only when no row gets smaller than this share of it
+const MIN_BALANCED_ROW_SCALE = 0.75;
 const REGION_GAP = 10;
 const MIN_REGION_SIZE = 120;
 // Share of the container the grid keeps when the pinned videos could fill all of it
@@ -86,6 +88,10 @@ export type VideoRegions = {
   gridStyle?: string;
   splitterStyle?: string;
   orientation?: VideoSplitOrientation;
+  // The grid shows its scrollbar only when its videos do not fit
+  isGridScrollable?: boolean;
+  // The grid also fills the room the pinned videos leave in their region, so it lets the pointer through to them
+  isGridWrapped?: boolean;
 };
 
 type GridRect = Pick<VideoLayout, 'x' | 'y' | 'width' | 'height'>;
@@ -97,6 +103,12 @@ type CalculatedRegions = {
   splitter?: GridRect;
   orientation?: VideoSplitOrientation;
   stageRects: GridRect[];
+};
+type WrappedGrid = {
+  stage: GridRect;
+  stageRects: GridRect[];
+  grid: GridRect;
+  gridRects: GridRect[];
 };
 
 const HIDDEN_REGION_STYLE = 'visibility: hidden; width: 0; height: 0;';
@@ -279,32 +291,48 @@ export default function useGroupCallVideoLayout({
       // Only a docked grid takes room from the pinned videos
       const isGridDocked = galleryMode === 'docked';
       const {
-        stage, grid, splitter, orientation, stageRects,
+        stage: splitStage, grid, splitter, orientation, stageRects: splitStageRects,
       } = calculateRegions(
         primarySize, pinnedParticipants.map(getAspectRatio), isGridDocked && gridParticipants.length > 0, split,
       );
-      const dockedGrid = isGridDocked ? grid : undefined;
+      const splitGrid = isGridDocked ? grid : undefined;
+      const minGridRowHeight = (isGridDocked ? MIN_ROW_HEIGHT : MIN_FLOATING_ROW_HEIGHT) * tileScale;
+      const gridAspectRatios = gridParticipants.map(getAspectRatio);
+      const wrapped = splitStage && splitGrid && orientation
+        ? calculateWrappedGrid(splitStage, splitGrid, orientation, splitStageRects, gridAspectRatios, minGridRowHeight)
+        : undefined;
+      const stage = wrapped ? wrapped.stage : splitStage;
+      const stageRects = wrapped ? wrapped.stageRects : splitStageRects;
+      const dockedGrid = wrapped ? wrapped.grid : splitGrid;
 
       const gridContainer = gridContainerRef.current;
       if (gridContainer && gridContainer.offsetWidth > MIN_MEASURABLE_GRID_WIDTH) {
-        scrollbarWidthRef.current = gridContainer.offsetWidth - gridContainer.clientWidth;
+        // Measured while the grid shows its scrollbar, and kept for when it shows it again
+        const scrollbarWidth = gridContainer.offsetWidth - gridContainer.clientWidth;
+        if (scrollbarWidth) scrollbarWidthRef.current = scrollbarWidth;
       }
-      let gridSize: Size | undefined;
-      if (dockedGrid) {
-        gridSize = {
-          width: Math.max(0, dockedGrid.width - scrollbarWidthRef.current),
-          height: dockedGrid.height,
-        };
+      let gridRects: GridRect[] | undefined;
+      let isGridScrollable = false;
+      if (wrapped) {
+        gridRects = wrapped.gridRects;
+      } else if (dockedGrid) {
+        const gridSize = { width: dockedGrid.width, height: dockedGrid.height };
+        gridRects = calculateJustifiedRects(gridSize, gridAspectRatios, false, minGridRowHeight);
+        isGridScrollable = checkIsOverflowing(gridRects, gridSize.height);
+        if (isGridScrollable) {
+          gridRects = calculateJustifiedRects(
+            { ...gridSize, width: Math.max(0, gridSize.width - scrollbarWidthRef.current) },
+            gridAspectRatios,
+            false,
+            minGridRowHeight,
+          );
+        }
       } else if (galleryMode === 'floating' && gridContainer) {
-        // A floating grid fills its window
-        gridSize = getContentSize(gridContainer);
+        // A floating grid fills its window, without the scrollbar when it shows one
+        const gridSize = getContentSize(gridContainer);
+        gridRects = calculateJustifiedRects(gridSize, gridAspectRatios, false, minGridRowHeight);
+        isGridScrollable = checkIsOverflowing(gridRects, gridSize.height);
       }
-      const gridRects = gridSize && calculateJustifiedRects(
-        gridSize,
-        gridParticipants.map(getAspectRatio),
-        false,
-        (isGridDocked ? MIN_ROW_HEIGHT : MIN_FLOATING_ROW_HEIGHT) * tileScale,
-      );
 
       pinnedParticipants.forEach((video, i) => {
         layout.push({
@@ -316,9 +344,10 @@ export default function useGroupCallVideoLayout({
       });
       // The videos of a hidden grid get no tile, so they are not asked from the server either
       if (gridRects) {
+        const rects = gridRects;
         gridParticipants.forEach((video, i) => {
           layout.push({
-            ...gridRects[i],
+            ...rects[i],
             ...placeVideo(video, false, false),
             participantId: video.id,
             type: video.type,
@@ -331,6 +360,8 @@ export default function useGroupCallVideoLayout({
         gridStyle: galleryMode === 'floating' ? undefined : buildRegionStyle(dockedGrid),
         splitterStyle: splitter && buildRegionStyle(splitter),
         orientation,
+        isGridScrollable,
+        isGridWrapped: Boolean(wrapped),
       };
     } else {
       const {
@@ -529,6 +560,70 @@ function calculateSplitRegions(
   };
 }
 
+// With the grid beside the pinned videos, they keep to the top of their region and the grid continues in the room
+// left below them. With the grid below, they keep to the left and the grid continues to their right. The grid is
+// wrapped only when all of its videos fit without scrolling, with none smaller than `minRowHeight`, and the wrap
+// makes its smallest video at least as large as the plain grid does.
+function calculateWrappedGrid(
+  stage: GridRect,
+  grid: GridRect,
+  orientation: VideoSplitOrientation,
+  stageRects: GridRect[],
+  aspectRatios: number[],
+  minRowHeight: number,
+): WrappedGrid | undefined {
+  if (!aspectRatios.length || !stageRects.length) return undefined;
+
+  const isBottom = orientation === 'bottom';
+  const contentStart = Math.min(...stageRects.map((rect) => (isBottom ? rect.x : rect.y)));
+  const contentEnd = Math.max(...stageRects.map((rect) => (isBottom ? rect.x + rect.width : rect.y + rect.height)));
+  const contentExtent = contentEnd - contentStart;
+  const newStage: GridRect = isBottom
+    ? { ...stage, width: contentExtent }
+    : { ...stage, height: contentExtent };
+  const room: GridRect = isBottom ? {
+    x: contentExtent + REGION_GAP, y: stage.y, width: stage.width - contentExtent - REGION_GAP, height: stage.height,
+  } : {
+    x: stage.x, y: contentExtent + REGION_GAP, width: stage.width, height: stage.height - contentExtent - REGION_GAP,
+  };
+  if (room.width < MIN_REGION_SIZE || room.height < MIN_REGION_SIZE) return undefined;
+
+  // The grid's own region takes the first videos, at least one so that it is not left empty, and the room next to
+  // the pinned ones takes the rest
+  const gridRects = calculateJustifiedRects(grid, aspectRatios, true);
+  let best = { rects: gridRects, minHeight: calculateMinHeight(gridRects), area: sumRectAreas(gridRects) };
+  let isWrapped = false;
+  for (let splitIndex = aspectRatios.length - 1; splitIndex > 0; splitIndex--) {
+    const rects = [
+      ...offsetRects(calculateJustifiedRects(grid, aspectRatios.slice(0, splitIndex), true), grid),
+      ...offsetRects(calculateJustifiedRects(room, aspectRatios.slice(splitIndex), true), room),
+    ];
+    const minHeight = calculateMinHeight(rects);
+    if (minHeight + ROW_HEIGHT_EPSILON < minRowHeight) continue;
+
+    const area = sumRectAreas(rects);
+    const isLarger = minHeight > best.minHeight + ROW_HEIGHT_EPSILON
+      || (Math.abs(minHeight - best.minHeight) <= ROW_HEIGHT_EPSILON && area > best.area);
+    if (isLarger) {
+      best = { rects, minHeight, area };
+      isWrapped = true;
+    }
+  }
+
+  if (!isWrapped) return undefined;
+
+  return {
+    stage: newStage,
+    stageRects: stageRects.map((rect) => (isBottom
+      ? { ...rect, x: rect.x - contentStart }
+      : { ...rect, y: rect.y - contentStart })),
+    grid: {
+      x: 0, y: 0, width: grid.x + grid.width, height: grid.y + grid.height,
+    },
+    gridRects: best.rects,
+  };
+}
+
 // Lays out the pinned videos in rows of the same height. When portrait videos are pinned along with wider ones,
 // they become columns as tall as `PORTRAIT_ROW_SPAN` rows, unless that leaves much more of the container empty.
 function calculateStageRects(container: Size, rawAspectRatios: number[]) {
@@ -613,8 +708,9 @@ function calculatePortraitColumnRects(
 }
 
 // Lays videos out in rows where each tile keeps its video's aspect ratio. Rows use the largest height
-// that fits the container. When that height is below `minRowHeight` and scrolling is allowed,
-// rows fill the width instead and the layout grows taller than the container.
+// that fits the container, or different heights when that shows more of the videos, see `calculateBalancedRows`.
+// When the largest height is below `minRowHeight` and scrolling is allowed, rows fill the width instead
+// and the layout grows taller than the container.
 function calculateJustifiedRects(
   container: Size, rawAspectRatios: number[], noScroll?: boolean, minRowHeight = MIN_ROW_HEIGHT,
 ) {
@@ -625,9 +721,17 @@ function calculateJustifiedRects(
 
   let rows: number[][];
   let rowHeights: number[];
-  if (noScroll || fitHeight >= Math.min(minRowHeight, container.height)) {
+  const minFitHeight = Math.min(minRowHeight, container.height);
+  if (noScroll || fitHeight >= minFitHeight) {
     rows = splitIntoRows(aspectRatios, container.width, fitHeight);
     rowHeights = rows.map(() => fitHeight);
+
+    const minBalancedHeight = Math.max(fitHeight * MIN_BALANCED_ROW_SCALE, noScroll ? 0 : minFitHeight);
+    const balanced = calculateBalancedRows(container, aspectRatios, minBalancedHeight);
+    if (balanced && balanced.area > calculateRowsArea(rows, rowHeights)) {
+      rows = balanced.rows;
+      rowHeights = balanced.rowHeights;
+    }
   } else {
     // A row never grows taller than the container, so a thin strip always shows whole tiles
     const targetHeight = Math.min(minRowHeight, container.height);
@@ -662,6 +766,73 @@ function calculateJustifiedRects(
   });
 
   return rects;
+}
+
+// Tries each number of rows with the videos spread evenly over them. Each row is as tall as filling the width
+// makes it, and the tallest rows shrink until all of them fit the height. Returns the split that covers the most
+// area with no row below `minHeight`.
+function calculateBalancedRows(container: Size, aspectRatios: number[], minHeight: number) {
+  let best: { rows: number[][]; rowHeights: number[]; area: number } | undefined;
+  for (let rowsCount = 1; rowsCount <= aspectRatios.length; rowsCount++) {
+    const rows = splitIntoBalancedRows(aspectRatios, rowsCount);
+    const rowHeights = calculateBalancedRowHeights(container, rows);
+    if (Math.min(...rowHeights) < minHeight) continue;
+
+    const area = calculateRowsArea(rows, rowHeights);
+    if (!best || area > best.area) {
+      best = { rows, rowHeights, area };
+    }
+  }
+
+  return best;
+}
+
+// Splits the videos in their order into at most `rowsCount` rows of about the same width
+function splitIntoBalancedRows(aspectRatios: number[], rowsCount: number) {
+  const targetRowSum = sumAspectRatios(aspectRatios) / rowsCount;
+  const rows: number[][] = [];
+  let row: number[] = [];
+  let rowSum = 0;
+  aspectRatios.forEach((aspectRatio) => {
+    const isLastRow = rows.length === rowsCount - 1;
+    const isCloserWithout = Math.abs(rowSum + aspectRatio - targetRowSum) > Math.abs(rowSum - targetRowSum);
+    if (row.length && !isLastRow && isCloserWithout) {
+      rows.push(row);
+      row = [];
+      rowSum = 0;
+    }
+    row.push(aspectRatio);
+    rowSum += aspectRatio;
+  });
+  rows.push(row);
+
+  return rows;
+}
+
+function calculateBalancedRowHeights(container: Size, rows: number[][]) {
+  const fillHeights = rows.map((row) => (
+    Math.max(0, (container.width - (row.length - 1) * PADDING_HORIZONTAL) / sumAspectRatios(row))
+  ));
+  const availableHeight = Math.max(0, container.height - (rows.length - 1) * PADDING_VERTICAL);
+
+  // The rows taller than `maxHeight` are cut to it, with `maxHeight` chosen so that all rows fill the height
+  const sortedHeights = [...fillHeights].sort((a, b) => a - b);
+  let maxHeight = Infinity;
+  let shorterRowsHeight = 0;
+  for (let i = 0; i < sortedHeights.length; i++) {
+    const remainingCount = sortedHeights.length - i;
+    if (shorterRowsHeight + remainingCount * sortedHeights[i] >= availableHeight) {
+      maxHeight = (availableHeight - shorterRowsHeight) / remainingCount;
+      break;
+    }
+    shorterRowsHeight += sortedHeights[i];
+  }
+
+  return fillHeights.map((height) => Math.min(height, maxHeight));
+}
+
+function calculateRowsArea(rows: number[][], rowHeights: number[]) {
+  return rows.reduce((total, row, i) => total + sumAspectRatios(row) * rowHeights[i] ** 2, 0);
 }
 
 function clampAspectRatio(aspectRatio: number) {
@@ -719,6 +890,18 @@ function splitIntoRows(aspectRatios: number[], containerWidth: number, rowHeight
 
 function sumAspectRatios(aspectRatios: number[]) {
   return aspectRatios.reduce((total, aspectRatio) => total + aspectRatio, 0);
+}
+
+function calculateMinHeight(rects: GridRect[]) {
+  return Math.min(...rects.map((rect) => rect.height));
+}
+
+function offsetRects(rects: GridRect[], origin: GridRect) {
+  return rects.map((rect) => ({ ...rect, x: rect.x + origin.x, y: rect.y + origin.y }));
+}
+
+function checkIsOverflowing(rects: GridRect[], height: number) {
+  return rects.some((rect) => rect.y + rect.height > height + ROW_HEIGHT_EPSILON);
 }
 
 function sumRectAreas(rects: GridRect[]) {

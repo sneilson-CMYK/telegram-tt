@@ -1,4 +1,7 @@
 .wrapper {
+  // Takes the pointer inside a grid that lets it through, see `.gridVideosWrapped`
+  pointer-events: auto;
+
   position: absolute;
   transform: translate(var(--x), var(--y)) scale(1);
 
