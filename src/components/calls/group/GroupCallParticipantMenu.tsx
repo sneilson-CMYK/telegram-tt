@@ -26,8 +26,12 @@ const SPEAKER_ICON_ENABLED_SEGMENT: [number, number] = [17, 34];
 type OwnProps =
   {
     participant?: GroupCallParticipant;
+    // Offered where the camera has no pin button of its own, as in the list of participants
+    canPinCamera?: boolean;
+    isCameraPinned?: boolean;
     onCloseAnimationEnd: VoidFunction;
     onClose: VoidFunction;
+    onTogglePinCamera?: (participantId: string) => void;
     isDropdownOpen: boolean;
     menuRef?: ElementRef<HTMLDivElement>;
   }
@@ -49,8 +53,11 @@ const SPEAKER_ICON_SIZE = 24;
 
 const GroupCallParticipantMenu = ({
   participant,
+  canPinCamera,
+  isCameraPinned,
   onCloseAnimationEnd,
   onClose,
+  onTogglePinCamera,
   isDropdownOpen,
   isAdmin,
   chatId,
@@ -147,6 +154,12 @@ const GroupCallParticipantMenu = ({
     onClose();
   });
 
+  const handleTogglePinCamera = useLastCallback((e: React.SyntheticEvent<any>) => {
+    e.stopPropagation();
+    onTogglePinCamera!(id!);
+    onClose();
+  });
+
   const handleChangeVolume = (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = Number(e.target.value);
     handleSetLocalVolume(value);
@@ -217,6 +230,11 @@ const GroupCallParticipantMenu = ({
               onClick={handleCancelRequestToSpeak}
             >
               {lang('VoipGroupCancelRaiseHand')}
+            </MenuItem>
+          )}
+          {canPinCamera && (
+            <MenuItem icon={isCameraPinned ? 'unpin' : 'pin'} onClick={handleTogglePinCamera}>
+              {lang(isCameraPinned ? 'GroupCallContextUnpinCamera' : 'GroupCallContextPinCamera')}
             </MenuItem>
           )}
           {!isSelf && <MenuItem icon="user" onClick={handleOpenProfile}>{lang('VoipGroupOpenProfile')}</MenuItem>}

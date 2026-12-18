@@ -18,6 +18,23 @@
   display: none;
 }
 
+// The content is laid out by the window it is in
+.content {
+  display: contents;
+}
+
+// Dragged out of the browser window, the content fills a window of the system, which frames it
+.ownWindow {
+  position: fixed;
+  inset: 0;
+
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+
+  background: var(--group-call-panel-color);
+}
+
 // The window is moved by its header, with mouse, pen or touch
 .header {
   touch-action: none;

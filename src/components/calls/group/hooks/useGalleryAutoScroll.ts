@@ -30,8 +30,8 @@ export type GalleryAutoScrollMode = 'off' | 'slow' | 'fast' | 'pages';
 export default function useGalleryAutoScroll(
   ref: ElementRef<HTMLElement>,
   isDisabled?: boolean,
-  mode: GalleryAutoScrollMode = 'slow',
-  // Changes when the gallery is put in another window, which makes it a new element
+  mode: GalleryAutoScrollMode = 'off',
+  // Changes when the gallery is put in another window, as a new element or moved there
   windowKey?: Window,
 ) {
   useEffect(() => {

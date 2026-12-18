@@ -11,7 +11,6 @@ import {
   handleUpdateGroupCallParticipants,
   joinPhoneCall, processSignalingMessage,
 } from '../../../lib/vibecalls';
-import { debugCallEvent } from '../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
 import { ARE_CALLS_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import { logDebugMessage } from '../../../util/debugConsole';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
@@ -117,21 +116,6 @@ async function refreshStalledGroupCallParticipants(actions: RequiredGlobalAction
     .filter((participant) => participant && !returnedIds.has(participant.id))
     // Marked as muted so that no audio is set up for them
     .map((participant) => ({ ...participant, isLeft: true, isMuted: true }));
-
-  // TEMP DEBUG
-  const debugChanged = participants
-    .filter(({ id, video }) => video && video.endpoint !== currentGroupCall.participants[id]?.video?.endpoint).length;
-  debugCallEvent('stalled videos refreshed', {
-    asked: peers.length,
-    returned: participants.length,
-    endpointChanged: debugChanged,
-    withoutVideoNow: participants.filter(({ video, isVideoJoined }) => !video || !isVideoJoined).length,
-    paused: participants.filter(({ video }) => video?.isPaused).length,
-    unchanged: participants.filter(({ id, video, isVideoJoined }) => (
-      video && isVideoJoined && video.endpoint === currentGroupCall.participants[id]?.video?.endpoint
-    )).length,
-    left: leftParticipants.length,
-  });
 
   actions.apiUpdate({
     '@type': 'updateGroupCallParticipants',

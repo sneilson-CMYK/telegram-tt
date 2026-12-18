@@ -28,6 +28,9 @@ import styles from './GroupCallParticipant.module.scss';
 type OwnProps = {
   participant: TypeGroupCallParticipant;
   isCompact?: boolean;
+  canPinCamera?: boolean;
+  isCameraPinned?: boolean;
+  onTogglePinCamera: (participantId: string) => void;
 };
 
 type StateProps = {
@@ -37,7 +40,10 @@ type StateProps = {
 const GroupCallParticipant = ({
   participant,
   isCompact,
+  canPinCamera,
+  isCameraPinned,
   peer,
+  onTogglePinCamera,
 }: OwnProps & StateProps) => {
   const lang = useLang();
   const ref = useRef<HTMLDivElement>();
@@ -56,7 +62,8 @@ const GroupCallParticipant = ({
     handleBeforeContextMenu,
     handleContextMenuClose,
     handleContextMenuHide,
-  } = useContextMenuHandlers(ref, isSelf);
+  // One's own row has a menu only when there is something in it: cancelling a raised hand, or pinning one's camera
+  } = useContextMenuHandlers(ref, isSelf && !isRaiseHand && !canPinCamera);
 
   const getTriggerElement = useCallback(() => ref.current, []);
 
@@ -113,10 +120,40 @@ const GroupCallParticipant = ({
     return undefined;
   }
 
+  // The compact row has no room for the status line, so what sets the participant apart shows as small icons
+  const hasCompactVolume = !isMutedByMe && Boolean(participant.volume)
+    && participant.volume !== GROUP_CALL_DEFAULT_VOLUME;
+  const compactIndicators = isCompact && (isRaiseHand || isMutedByMe || hasCompactVolume) ? (
+    <span className={styles.compactIndicators}>
+      {isRaiseHand && (
+        <span className={styles.compactIndicatorBlue} title={lang('WantsToSpeak')}>
+          <Icon name="hand-stop" ariaLabel={lang('WantsToSpeak')} />
+        </span>
+      )}
+      {isMutedByMe && (
+        <span className={styles.compactIndicatorRed} title={lang('VoipGroupMutedForMe')}>
+          <Icon name="speaker-muted-story" ariaLabel={lang('VoipGroupMutedForMe')} />
+        </span>
+      )}
+      {hasCompactVolume && (
+        <span className={styles.compactVolume}>
+          <Icon name="speaker" />
+          {formatGroupCallVolume(participant)}
+          %
+        </span>
+      )}
+    </span>
+  ) : undefined;
+
   return (
     <ListItem
       leftElement={<Avatar peer={peer} size={isCompact ? 'mini' : undefined} className={styles.avatar} />}
-      rightElement={<OutlinedMicrophoneIcon participant={participant} className={styles.icon} />}
+      rightElement={(
+        <>
+          {compactIndicators}
+          <OutlinedMicrophoneIcon participant={participant} className={styles.icon} />
+        </>
+      )}
       className={buildClassName(styles.root, isCompact && styles.compact)}
       onClick={handleContextMenu}
       onMouseDown={handleBeforeContextMenu}
@@ -136,6 +173,8 @@ const GroupCallParticipant = ({
       )}
       <GroupCallParticipantMenu
         participant={participant}
+        canPinCamera={canPinCamera}
+        isCameraPinned={isCameraPinned}
         isDropdownOpen={isContextMenuOpen}
         anchor={contextMenuAnchor}
         getTriggerElement={getTriggerElement}
@@ -144,6 +183,7 @@ const GroupCallParticipant = ({
         getLayout={getLayout}
         onClose={handleContextMenuClose}
         onCloseAnimationEnd={handleContextMenuHide}
+        onTogglePinCamera={onTogglePinCamera}
         menuRef={menuRef}
       />
     </ListItem>

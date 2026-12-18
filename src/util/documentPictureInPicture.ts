@@ -125,7 +125,9 @@ function closeDiscardedWindows() {
   discardedWindows.clear();
 }
 
-function mirrorDocument(pictureInPictureWindow: Window, backgroundColor: string) {
+// Gives a same-origin window the app's styles and theme, and keeps them in step. With `noTitle`, the window's title
+// is left to its owner.
+export function mirrorDocument(pictureInPictureWindow: Window, backgroundColor: string, noTitle?: boolean) {
   const pictureInPictureDocument = pictureInPictureWindow.document;
   const stylesReady = new Deferred();
   const released = new Deferred();
@@ -177,7 +179,7 @@ function mirrorDocument(pictureInPictureWindow: Window, backgroundColor: string)
       pictureInPictureDocument.head.insertBefore(node, nextSibling);
       previousNode = node;
     });
-    pictureInPictureDocument.title = document.title;
+    if (!noTitle) pictureInPictureDocument.title = document.title;
     if (!pendingStylesheetLinks.size) stylesReady.resolve();
   }
 
@@ -253,7 +255,7 @@ function mirrorDocument(pictureInPictureWindow: Window, backgroundColor: string)
   };
 }
 
-function getPageBackgroundColor() {
+export function getPageBackgroundColor() {
   // A chat wallpaper overrides the default page color on `#Main`
   const pageElement = document.getElementById('Main') || document.body;
   return getComputedStyle(pageElement).getPropertyValue('--theme-background-color');

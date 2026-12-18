@@ -33,7 +33,9 @@ export interface GroupCallParticipant {
   amplitude?: number;
 }
 
-export type GroupCallConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'discarded';
+// `failed`: the connection is lost for good and the call has to be joined again
+export type GroupCallConnectionState = 'connecting' | 'connected' | 'disconnected' | 'reconnecting' | 'failed'
+  | 'discarded';
 
 export interface GroupCallParticipantVideo {
   endpoint: string;

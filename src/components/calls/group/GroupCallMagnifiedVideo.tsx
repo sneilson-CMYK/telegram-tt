@@ -13,6 +13,7 @@ import useSelector from '../../../hooks/data/useSelector';
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import useLang from '../../../hooks/useLang';
 import useShowTransition from '../../../hooks/useShowTransition';
+import useWindow from '../../../hooks/useWindow';
 
 import FullNameTitle from '../../common/FullNameTitle';
 import Button from '../../ui/Button';
@@ -55,7 +56,11 @@ const GroupCallMagnifiedVideo = ({
     closeDuration: CLOSE_DURATION,
   });
 
-  useEffect(() => (isOpen ? captureEscKeyListener(onClose) : undefined), [isOpen, onClose]);
+  // The call may be in its own window
+  const targetDocument = useWindow().document;
+  useEffect(() => (
+    isOpen ? captureEscKeyListener(onClose, targetDocument) : undefined
+  ), [isOpen, onClose, targetDocument]);
 
   if (!shouldRender || !renderedParticipant || !renderedType) return undefined;
 

@@ -7,14 +7,13 @@ import useLang from '../../../hooks/useLang';
 
 import DropdownMenu from '../../ui/DropdownMenu';
 import MenuItem from '../../ui/MenuItem';
-import MenuSeparator from '../../ui/MenuSeparator';
 
 import styles from './GroupCall.module.scss';
 
 type OwnProps = {
   participantIds: string[];
-  isHidingTiles: boolean;
-  onToggleHiding: NoneToVoidFunction;
+  // Shows the participant's profile
+  onSelectParticipant: (participantId: string) => void;
 };
 
 type StateProps = {
@@ -22,13 +21,14 @@ type StateProps = {
   namesKey: string;
 };
 
-// The note on cameras that are listed as on but bring no video, opening the list of their owners
+// The note on cameras that are listed as on but bring no video, opening the list of their owners. Such cameras get
+// no tile.
 const GroupCallStalledCameras = ({
-  participantIds, namesKey, isHidingTiles, onToggleHiding,
+  participantIds, namesKey, onSelectParticipant,
 }: OwnProps & StateProps) => {
   const lang = useLang();
   const count = participantIds.length;
-  const names = useMemo(() => namesKey.split('\n').filter(Boolean), [namesKey]);
+  const names = useMemo(() => namesKey.split('\n'), [namesKey]);
 
   const Trigger = useMemo(() => {
     return ({ onTrigger }: { onTrigger: () => void }) => (
@@ -39,15 +39,13 @@ const GroupCallStalledCameras = ({
   }, [lang, count]);
 
   return (
-    // In a portal: the panel header it opens from would cut it off
+    // In a portal: the header it opens from would cut it off
     <DropdownMenu trigger={Trigger} positionX="left" className={styles.stalledMenu} withPortal>
-      {names.map((name) => (
-        <MenuItem key={name} icon="video-stop" disabled>{name}</MenuItem>
+      {participantIds.map((id, i) => (
+        names[i] ? (
+          <MenuItem key={id} icon="video-stop" onClick={() => onSelectParticipant(id)}>{names[i]}</MenuItem>
+        ) : undefined
       ))}
-      <MenuSeparator />
-      <MenuItem icon={isHidingTiles ? 'check' : 'eye-crossed'} onClick={onToggleHiding}>
-        {lang('GroupCallHideStalledCameras')}
-      </MenuItem>
     </DropdownMenu>
   );
 };

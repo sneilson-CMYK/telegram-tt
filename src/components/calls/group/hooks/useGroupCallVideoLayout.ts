@@ -5,7 +5,6 @@ import {
 } from '../../../../lib/teact/teact';
 
 import { GROUP_CALL_VIDEO_HEIGHTS, setGroupCallVideoHeights } from '../../../../lib/vibecalls';
-import { debugSetCallLayoutInfo } from '../../../../lib/vibecalls/group/debugCallReport'; // TEMP DEBUG
 
 import useLastCallback from '../../../../hooks/useLastCallback';
 import usePreviousDeprecated from '../../../../hooks/usePreviousDeprecated';
@@ -40,6 +39,9 @@ const ROW_HEIGHT_EPSILON = 1;
 const MAX_DEVICE_PIXEL_RATIO = 2;
 // Videos within this many viewports of the visible part of the grid keep playing
 const GRID_PRELOAD_VIEWPORTS = 0.5;
+// A video that leaves that part keeps coming for this long, so that scrolling back and forth, by hand or by itself,
+// does not stop and restart it
+const OFFSCREEN_KEEP_DURATION = 5000;
 const GRID_SCROLL_THROTTLE = 200;
 // The grid scrollbar can only be measured once the grid is wider than it
 const MIN_MEASURABLE_GRID_WIDTH = 50;
@@ -125,6 +127,7 @@ export default function useGroupCallVideoLayout({
   videoAspectRatios,
   split,
   galleryMode,
+  gridWindow,
   tileScale = 1,
   isDataSaver,
 }: {
@@ -138,6 +141,8 @@ export default function useGroupCallVideoLayout({
   videoAspectRatios: Record<string, number>;
   split: VideoSplit | undefined;
   galleryMode: VideoGalleryMode;
+  // The window of its own the grid was dragged out into
+  gridWindow?: Window;
   // Scales the smallest tile the grid shrinks to before it scrolls: larger tiles, or more of them in sight
   tileScale?: number;
   // Every video comes in the lowest layer, the one that takes the least data
@@ -153,6 +158,9 @@ export default function useGroupCallVideoLayout({
   const scrollbarWidthRef = useRef(0);
   // Videos that currently ask for the middle layer
   const middleLayerKeysRef = useRef(new Set<string>());
+  // When each video of the grid was last in or near sight
+  const lastVisibleTimesRef = useRef(new Map<string, number>());
+  const offscreenTimeoutRef = useRef<number | undefined>();
   const videosCount = videoParticipants.length;
   const prevVideosCount = usePreviousDeprecated(videosCount);
   const prevVideoParticipants = usePreviousDeprecated(videoParticipants);
@@ -180,6 +188,24 @@ export default function useGroupCallVideoLayout({
       && item.y < scrollTop + viewportHeight + preloadHeight
     );
     const visibleOtherItemsCount = otherItems.filter(checkIsVisible).length;
+
+    const now = Date.now();
+    const lastVisibleTimes = lastVisibleTimesRef.current;
+    let nextOffscreenExpiry: number | undefined;
+    // In sight, or out of it for a moment only
+    const checkIsKept = (item: VideoLayout) => {
+      const key = buildVideoKey(item.participantId, item.type);
+      if (checkIsVisible(item)) {
+        lastVisibleTimes.set(key, now);
+        return true;
+      }
+
+      const keepUntil = (lastVisibleTimes.get(key) ?? -Infinity) + OFFSCREEN_KEEP_DURATION;
+      if (keepUntil <= now) return false;
+
+      nextOffscreenExpiry = Math.min(nextOffscreenExpiry ?? Infinity, keepUntil);
+      return true;
+    };
 
     // The full layer takes several times the data of the middle one, so only a video shown alone asks for it.
     // The magnified video does too, see below.
@@ -220,31 +246,23 @@ export default function useGroupCallVideoLayout({
       requestHeight(item, isLoneVideo ? item.height * pixelRatio : pickLayerHeight(item));
     });
     otherItems.forEach((item) => {
-      requestHeight(item, checkIsVisible(item) ? pickLayerHeight(item) : 0);
+      requestHeight(item, checkIsKept(item) ? pickLayerHeight(item) : 0);
     });
+    const otherKeys = new Set(otherItems.map((item) => buildVideoKey(item.participantId, item.type)));
+    Array.from(lastVisibleTimes.keys()).forEach((key) => {
+      if (!otherKeys.has(key)) lastVisibleTimes.delete(key);
+    });
+
+    // The videos kept out of sight are let go once their time is up, even when nothing else changes
+    window.clearTimeout(offscreenTimeoutRef.current);
+    offscreenTimeoutRef.current = nextOffscreenExpiry !== undefined
+      ? window.setTimeout(updateVideoQualities, nextOffscreenExpiry - now + 1)
+      : undefined;
     // A tile has no size until its container is measured. Its video keeps coming in the lowest layer meanwhile.
     shownItems.forEach((item) => {
       requestHeight(item, LOWEST_LAYER_HEIGHT);
     });
     middleLayerKeysRef.current = middleLayerKeys;
-
-    // TEMP DEBUG
-    const debugGridItems = layoutRef.current.filter((item) => !item.isRemoved && !item.isOnStage && !item.isRemounted);
-    debugSetCallLayoutInfo({
-      isLandscapeLayout,
-      onStage: layoutRef.current.filter((item) => !item.isRemoved && item.isOnStage).length,
-      inGrid: debugGridItems.length,
-      inPanel: layoutRef.current.filter((item) => !item.isRemoved && item.isRemounted).length,
-      withoutSize: layoutRef.current.filter((item) => !item.isRemoved && item.height <= 0).length,
-      gridVisible: debugGridItems
-        .filter((item) => displayHeights[buildVideoKey(item.participantId, item.type)] > 0).length,
-      gridScrollTop: Math.round(scrollTop),
-      gridViewportHeight: viewportHeight,
-      gridScrollHeight: gridContainer?.scrollHeight,
-      gridContentBottom: Math.round(Math.max(0, ...debugGridItems.map((item) => item.y + item.height))),
-      gridRowHeight: Math.round(debugGridItems[0]?.height || 0),
-      container: primaryContainer ? [primaryContainer.clientWidth, primaryContainer.clientHeight] : undefined,
-    });
 
     setGroupCallVideoHeights(displayHeights);
   });
@@ -442,11 +460,24 @@ export default function useGroupCallVideoLayout({
     tileScale,
   ]);
   useEffect(updateVideoQualities, [updateVideoQualities, magnifiedVideo, isDataSaver]);
+  useEffect(() => () => {
+    window.clearTimeout(offscreenTimeoutRef.current);
+  }, []);
 
   useResizeObserver(primaryContainerRef, recalculateLayout, !primaryContainerRef.current);
   // Catches the grid getting wide enough to measure its scrollbar
   useResizeObserver(gridContainerRef, recalculateLayout, !gridContainerRef.current);
   useResizeObserver(secondaryContainerRef, recalculateLayout, !secondaryContainerRef.current);
+  // The observers follow the layout of this window only, so a grid in a window of its own is measured on its resizes
+  useEffect(() => {
+    recalculateLayout();
+    if (!gridWindow) return undefined;
+
+    gridWindow.addEventListener('resize', recalculateLayout);
+    return () => {
+      gridWindow.removeEventListener('resize', recalculateLayout);
+    };
+  }, [gridWindow, recalculateLayout]);
 
   const handleGridScroll = useThrottledCallback(updateVideoQualities, [updateVideoQualities], GRID_SCROLL_THROTTLE);
 

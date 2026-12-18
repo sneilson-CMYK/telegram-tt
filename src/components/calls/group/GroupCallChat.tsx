@@ -17,9 +17,12 @@ type OwnProps = {
   unreadCounts: Record<string, number>;
   // Whether there is a conversation with each peer
   peersWithMessages: Record<string, boolean>;
+  pinnableCameraIds: Set<string>;
+  pinnedCameraIds: Set<string>;
   selectedPeerId?: string;
   onSelectPeer: (peerId?: string) => void;
   onStepAside: NoneToVoidFunction;
+  onTogglePinCamera: (peerId: string) => void;
 };
 
 const GroupCallChat = ({
@@ -27,9 +30,12 @@ const GroupCallChat = ({
   cameraPeerIds,
   unreadCounts,
   peersWithMessages,
+  pinnableCameraIds,
+  pinnedCameraIds,
   selectedPeerId,
   onSelectPeer,
   onStepAside,
+  onTogglePinCamera,
 }: OwnProps) => {
   const lang = useLang();
   // Finds a participant by name in a big call
@@ -58,8 +64,11 @@ const GroupCallChat = ({
       <GroupCallChatConversation
         key={selectedPeerId}
         peerId={selectedPeerId}
+        canPinCamera={pinnableCameraIds.has(selectedPeerId)}
+        isCameraPinned={pinnedCameraIds.has(selectedPeerId)}
         onBack={handleBack}
         onStepAside={onStepAside}
+        onTogglePinCamera={onTogglePinCamera}
       />
     );
   }
@@ -80,7 +89,10 @@ const GroupCallChat = ({
             peerId={peerId}
             unreadCount={unreadCounts[peerId]}
             query={query}
+            canPinCamera={pinnableCameraIds.has(peerId)}
+            isCameraPinned={pinnedCameraIds.has(peerId)}
             onClick={onSelectPeer}
+            onTogglePinCamera={onTogglePinCamera}
           />
         ))}
       </div>

@@ -5,6 +5,7 @@ import type { ApiUser } from '../../../api/types';
 
 import { getPeerFullTitle } from '../../../global/helpers/peers';
 import { selectUser } from '../../../global/selectors';
+import buildClassName from '../../../util/buildClassName';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
@@ -21,7 +22,10 @@ type OwnProps = {
   unreadCount?: number;
   // Only a participant whose name contains it is listed
   query?: string;
+  canPinCamera?: boolean;
+  isCameraPinned?: boolean;
   onClick: (peerId: string) => void;
+  onTogglePinCamera: (peerId: string) => void;
 };
 
 type StateProps = {
@@ -32,13 +36,20 @@ const GroupCallChatPeer = ({
   peerId,
   unreadCount,
   query,
+  canPinCamera,
+  isCameraPinned,
   user,
   onClick,
+  onTogglePinCamera,
 }: OwnProps & StateProps) => {
   const lang = useLang();
 
   const handleClick = useLastCallback(() => {
     onClick(peerId);
+  });
+
+  const handleTogglePinCamera = useLastCallback(() => {
+    onTogglePinCamera(peerId);
   });
 
   if (!user) {
@@ -53,9 +64,12 @@ const GroupCallChatPeer = ({
   return (
     <ListItem
       leftElement={<Avatar peer={user} size="small" className={styles.avatar} />}
+      secondaryIcon={canPinCamera ? (isCameraPinned ? 'unpin' : 'pin') : undefined}
+      secondaryIconClassName={buildClassName(styles.pinButton, isCameraPinned && styles.pinButtonActive)}
       rightElement={<Badge text={unreadCount ? lang.number(unreadCount) : undefined} />}
       className={styles.peer}
       onClick={handleClick}
+      onSecondaryIconClick={handleTogglePinCamera}
       ripple
     >
       <FullNameTitle peer={user} className={styles.peerName} />

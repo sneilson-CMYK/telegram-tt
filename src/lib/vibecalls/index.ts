@@ -3,6 +3,8 @@ export {
   getDevices, getUserStreams, setVolume, isStreamEnabled, toggleStream,
   leaveGroupCall, handleUpdateGroupCallParticipants, switchCameraInput,
   toggleSpeaker, toggleNoiseSuppression, setGroupCallVideoHeights, GROUP_CALL_VIDEO_HEIGHTS,
+  setGroupCallMediaPreferences, switchGroupCallMicrophone, switchGroupCallCamera, setGroupCallSpeaker,
+  setGroupCallNoiseSuppression, CAN_CHOOSE_SPEAKER,
 } from './group/groupCall';
 export {
   joinPhoneCall, processSignalingMessage, getStreams, toggleStreamP2p, stopPhoneCall, switchCameraInputP2p,

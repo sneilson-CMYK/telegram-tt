@@ -60,6 +60,8 @@ export type OwnProps = {
   onClose: NoneToVoidFunction;
   onCloseAnimationEnd?: NoneToVoidFunction;
   onEnter?: NoneToVoidFunction;
+  // What Esc does instead of closing the modal. Return `false` to leave the key to what is below.
+  onEsc?: (e: KeyboardEvent) => void | boolean;
 };
 
 const Modal = (props: OwnProps) => {
@@ -73,6 +75,7 @@ const Modal = (props: OwnProps) => {
     onClose,
     onCloseAnimationEnd,
     onEnter,
+    onEsc,
   } = props;
 
   const {
@@ -154,8 +157,8 @@ const Modal = (props: OwnProps) => {
   });
 
   useEffect(() => (
-    isOpen ? captureKeyboardListeners({ onEsc: onClose, onEnter: handleEnter }) : undefined
-  ), [isOpen, onClose, handleEnter]);
+    isOpen ? captureKeyboardListeners({ onEsc: onEsc || onClose, onEnter: handleEnter }) : undefined
+  ), [isOpen, onClose, onEsc, handleEnter]);
   useEffect(() => (isOpen && modalRef.current ? trapFocus(modalRef.current) : undefined), [isOpen, modalRef]);
 
   useLayoutEffect(() => {

@@ -71,3 +71,42 @@
 .avatar {
   margin-right: 0.5rem;
 }
+
+// What sets a participant apart in the compact row, before the microphone
+.compactIndicators {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
+  align-items: center;
+
+  margin-left: auto;
+  padding-left: 0.25rem;
+
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+
+  :global(.icon) {
+    font-size: 1rem;
+  }
+
+  & + .icon {
+    margin-left: 0.25rem;
+  }
+}
+
+.compactIndicatorBlue {
+  display: flex;
+  color: #4da6e0;
+}
+
+.compactIndicatorRed {
+  display: flex;
+  color: #ff706f;
+}
+
+.compactVolume {
+  display: flex;
+  gap: 0.125rem;
+  align-items: center;
+  color: #57bc6c;
+}

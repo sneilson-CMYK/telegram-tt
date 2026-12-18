@@ -8,3 +8,66 @@
 .portrait {
   padding-bottom: 6rem;
 }
+
+// With the search and the filters above it, the list follows them instead of sitting on top
+.withControls {
+  position: relative;
+  top: 0;
+}
+
+.controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-bottom: 0.25rem;
+}
+
+// The search field in the call's dark colors
+.search {
+  --color-chat-hover: var(--group-call-panel-header-border-color);
+  --color-background: var(--group-call-panel-header-border-color);
+  --color-placeholders: var(--color-text-secondary);
+
+  width: auto !important;
+  height: 2.25rem !important;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.filter {
+  cursor: var(--custom-cursor, pointer);
+
+  padding: 0 0.625rem;
+  border: none;
+  border-radius: 0.75rem;
+
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  color: var(--color-text-secondary);
+
+  background: rgba(255, 255, 255, 0.08);
+
+  &:hover {
+    color: var(--color-text);
+  }
+}
+
+.filterActive {
+  color: #FFFFFF;
+  background: var(--color-primary);
+
+  &:hover {
+    color: #FFFFFF;
+  }
+}
+
+.noMatches {
+  padding: 1rem 0.5rem;
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  text-align: center;
+}

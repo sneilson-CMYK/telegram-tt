@@ -26,8 +26,6 @@ export const PAID_MESSAGES_PURPOSE = 'paid_messages';
 export const DEBUG = APP_ENV !== 'production';
 export const DEBUG_MORE = false;
 export const DEBUG_CALLS = false;
-// TEMP DEBUG: group call diagnostics posted to a local receiver, built in only with `CALL_DEBUG=1`
-export const IS_CALL_DEBUG_ENABLED = import.meta.env.TG_CALL_DEBUG === '1';
 export const DEBUG_LOG_FILENAME = 'tt-log.json';
 export const STRICTERDOM_ENABLED = DEBUG;
 export const FORCE_FALLBACK_LANG = DEBUG;
