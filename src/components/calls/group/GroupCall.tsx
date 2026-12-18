@@ -43,6 +43,7 @@ import { getCallLayoutPrefs, updateCallLayoutPrefs } from './helpers/callLayoutP
 import { useShallowSelector } from '../../../hooks/data/useSelector';
 import useAppLayout from '../../../hooks/useAppLayout';
 import useDocumentPictureInPicture from '../../../hooks/useDocumentPictureInPicture';
+import useEffectWithPrevDeps from '../../../hooks/useEffectWithPrevDeps';
 import useFlag from '../../../hooks/useFlag';
 import { useIntersectionObserver, useIsIntersecting } from '../../../hooks/useIntersectionObserver';
 import useLang from '../../../hooks/useLang';
@@ -90,6 +91,8 @@ const GALLERY_WINDOW_HEIGHT = 340;
 const PANEL_WINDOW_MAX_HEIGHT_SHARE = 0.49;
 // How long a new direct message shows at the bottom of the call window
 const CHAT_TOAST_DURATION = 6000;
+// How long a camera pinned by its owner's message stays after the conversation goes quiet and out of sight
+const CHAT_CAMERA_PIN_HOLD = 30000;
 // The call's own always-on-top window, until it is resized
 const POP_OUT_WINDOW_OPTIONS: DocumentPictureInPictureOptions = { width: 960, height: 600 };
 const TILE_SIZES: CallTileSize[] = ['small', 'medium', 'large'];
@@ -557,13 +560,16 @@ const GroupCall = ({
     () => getCallLayoutPrefs().autoScroll || 'slow',
   );
   const [isDataSaver, setIsDataSaver] = useState(() => Boolean(getCallLayoutPrefs().isDataSaver));
+  const [shouldPinChatCameras, setShouldPinChatCameras] = useState(
+    () => getCallLayoutPrefs().shouldPinChatCameras ?? true,
+  );
 
   // The divider's place is saved when it is let go, see `handleSplitterPointerDown`
   useEffect(() => {
     updateCallLayoutPrefs({
-      isSpeakerView, tileSize, autoScroll: autoScrollMode, isDataSaver, shouldHideStalledCameras,
+      isSpeakerView, tileSize, autoScroll: autoScrollMode, isDataSaver, shouldHideStalledCameras, shouldPinChatCameras,
     });
-  }, [isSpeakerView, tileSize, autoScrollMode, isDataSaver, shouldHideStalledCameras]);
+  }, [isSpeakerView, tileSize, autoScrollMode, isDataSaver, shouldHideStalledCameras, shouldPinChatCameras]);
   const {
     videoLayout,
     panelOffset,
@@ -687,20 +693,89 @@ const GroupCall = ({
     if (isOpen && hasChanged) handleStepAside();
   }, [isOpen, mainViewKey, handleStepAside]);
 
-  // A new direct message from a participant shows for a moment when its conversation is out of sight
+  // A new direct message from a participant shows for a moment when its conversation is out of sight.
+  // With `shouldPinChatCameras`, a sender with a camera on is also pinned, and one without a camera shows no notice.
   const [toastPeerId, setToastPeerId] = useState<string | undefined>();
   const prevChatUnreadCountsRef = useRef(chatUnreadCounts);
+  const shownChatPeerId = isChatPanelShown ? chatPeerId : undefined;
+  // Cameras pinned for a message, with when their conversation was last active
+  const [chatPinTimes, setChatPinTimes] = useState<Record<string, number>>({});
   const checkNewDirectMessages = useLastCallback(() => {
     const prevCounts = prevChatUnreadCountsRef.current;
     prevChatUnreadCountsRef.current = chatUnreadCounts;
     if (!isOpen || !isLandscapeWithVideos) return;
 
-    const peerId = Object.keys(chatUnreadCounts).find((id) => (
-      (chatUnreadCounts[id] || 0) > (prevCounts[id] || 0) && !(isChatPanelShown && chatPeerId === id)
+    const senderIds = Object.keys(chatUnreadCounts).filter((id) => (
+      (chatUnreadCounts[id] || 0) > (prevCounts[id] || 0)
     ));
-    if (peerId) setToastPeerId(peerId);
+    if (!senderIds.length) return;
+
+    if (shouldPinChatCameras) {
+      pinChatCameras(senderIds.filter((id) => chatCameraPeerIds.has(id)));
+    }
+
+    const toastId = senderIds.find((id) => (
+      id !== shownChatPeerId && (!shouldPinChatCameras || chatCameraPeerIds.has(id))
+    ));
+    if (toastId) setToastPeerId(toastId);
   });
   useEffect(checkNewDirectMessages, [chatUnreadCounts, checkNewDirectMessages]);
+
+  function pinChatCameras(peerIds: string[]) {
+    const cameras = peerIds
+      .map((id): VideoParticipant => ({ id, type: 'video' }))
+      .filter((camera) => videoParticipants.some((video) => isSameVideo(video, camera)));
+    if (!cameras.length) return;
+
+    // A camera pinned by hand stays the user's, so only cameras pinned here are released later
+    const newCameras = cameras.filter((camera) => !pinnedVideos.some((pinned) => isSameVideo(pinned, camera)));
+    const now = Date.now();
+    const updatedTimes = { ...chatPinTimes };
+    cameras.forEach(({ id }) => {
+      if (chatPinTimes[id] || newCameras.some((camera) => camera.id === id)) updatedTimes[id] = now;
+    });
+
+    if (newCameras.length) setPinnedVideos([...pinnedVideos, ...newCameras]);
+    setChatPinTimes(updatedTimes);
+  }
+
+  // Leaving a conversation starts the wait before its camera is released
+  useEffectWithPrevDeps(([prevShownChatPeerId]) => {
+    if (!prevShownChatPeerId || prevShownChatPeerId === shownChatPeerId) return;
+
+    setChatPinTimes((times) => (
+      times[prevShownChatPeerId] ? { ...times, [prevShownChatPeerId]: Date.now() } : times
+    ));
+  }, [shownChatPeerId]);
+
+  const releaseChatCameras = useLastCallback(() => {
+    const now = Date.now();
+    const releasedIds = Object.keys(chatPinTimes).filter((id) => (
+      !pinnedVideos.some((pinned) => isSameVideo(pinned, { id, type: 'video' }))
+      || (id !== shownChatPeerId && now - chatPinTimes[id] >= CHAT_CAMERA_PIN_HOLD)
+    ));
+    if (!releasedIds.length) return;
+
+    setPinnedVideos(pinnedVideos.filter(({ id, type }) => type !== 'video' || !releasedIds.includes(id)));
+    setChatPinTimes(Object.fromEntries(
+      Object.entries(chatPinTimes).filter(([id]) => !releasedIds.includes(id)),
+    ));
+  });
+
+  useEffect(() => {
+    releaseChatCameras();
+
+    const waitingTimes = Object.entries(chatPinTimes)
+      .filter(([id]) => id !== shownChatPeerId)
+      .map(([, time]) => time);
+    if (!waitingTimes.length) return undefined;
+
+    const delay = Math.max(0, Math.min(...waitingTimes) + CHAT_CAMERA_PIN_HOLD - Date.now());
+    const timeout = window.setTimeout(releaseChatCameras, delay);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [chatPinTimes, pinnedVideos, shownChatPeerId, releaseChatCameras]);
 
   useEffect(() => {
     if (!toastPeerId) return undefined;
@@ -722,6 +797,10 @@ const GroupCall = ({
 
   const handleToggleDataSaver = useLastCallback(() => {
     setIsDataSaver(!isDataSaver);
+  });
+
+  const handleTogglePinChatCameras = useLastCallback(() => {
+    setShouldPinChatCameras(!shouldPinChatCameras);
   });
 
   const handleToggleHideStalledCameras = useLastCallback(() => {
@@ -1059,6 +1138,12 @@ const GroupCall = ({
                 label: lang('GroupCallGallery'),
                 className: isGalleryShown ? styles.toolbarButtonActive : undefined,
                 onClick: handleToggleGallery,
+              })}
+              {renderToolbarButton({
+                iconName: shouldPinChatCameras ? 'pin' : 'unpin',
+                label: lang('GroupCallPinChatCameras'),
+                className: shouldPinChatCameras ? styles.toolbarButtonActive : undefined,
+                onClick: handleTogglePinChatCameras,
               })}
               {renderToolbarButton({
                 iconName: hasPresentation ? 'share-screen-stop' : 'share-screen',

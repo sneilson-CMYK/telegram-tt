@@ -31,6 +31,8 @@ export type CallLayoutPrefs = {
   autoScroll?: GalleryAutoScrollMode;
   isDataSaver?: boolean;
   shouldHideStalledCameras?: boolean;
+  // Whether a participant's camera is pinned when they send a message. Turned on unless saved off.
+  shouldPinChatCameras?: boolean;
 };
 
 let prefs: CallLayoutPrefs | undefined;
