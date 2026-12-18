@@ -1367,7 +1367,7 @@ const GroupCall = ({
           </div>
 
           <div className={styles.toolbar}>
-            <div className={styles.toolbarGroup}>
+            <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupStart)}>
               {/* Its own window is always expanded */}
               {!isMobile && !isPoppedOut && (
                 <Button
@@ -1463,7 +1463,7 @@ const GroupCall = ({
                   size="tiny"
                   color="translucent"
                   noForcedUpperCase
-                  className={styles.headerButton}
+                  className={buildClassName(styles.headerButton, styles.toolbarUnpinAll)}
                   onClick={handleUnpinAll}
                 >
                   {lang('GroupCallUnpinAll')}

@@ -320,6 +320,8 @@
   position: relative;
   z-index: 3;
 
+  // Narrower than its buttons, as beside the side panel, it drops their labels, see below
+  container-type: inline-size;
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -344,12 +346,20 @@
   font-size: 0.9375rem;
 }
 
+// The title takes the room the buttons leave and is cut short to fit it
+.toolbarGroupStart {
+  overflow: hidden;
+  min-width: 2.75rem;
+}
+
 .toolbarGroupCenter {
+  flex: none;
   justify-content: center;
 }
 
 .toolbarGroupEnd {
   justify-content: flex-end;
+  min-width: max-content;
 }
 
 .toolbarButton {
@@ -498,6 +508,36 @@
   padding-inline: 1.25rem;
   border-radius: 0.5rem;
   font-size: 0.875rem;
+}
+
+@container (max-width: 70rem) {
+  .toolbarButton {
+    min-width: 2.5rem;
+  }
+
+  .toolbarLabel {
+    display: none;
+  }
+
+  .toolbarBadge {
+    inset-inline-end: 0;
+  }
+}
+
+@container (max-width: 47rem) {
+  .toolbarButton {
+    min-width: 2rem;
+    padding-inline: 0.25rem;
+  }
+
+  // The video options have it too
+  .toolbarUnpinAll {
+    display: none;
+  }
+
+  .toolbar .leaveButton {
+    padding-inline: 0.75rem;
+  }
 }
 
 .actionButton {
