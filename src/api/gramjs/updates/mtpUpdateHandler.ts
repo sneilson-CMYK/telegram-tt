@@ -21,6 +21,7 @@ import { getServerTimeOffset, setServerTimeOffset } from '../../../util/serverTi
 import { buildApiBotCommand, buildApiBotMenuButton, buildApiJoinChatBotResult } from '../apiBuilders/bots';
 import {
   buildApiGroupCall,
+  buildApiGroupCallMessage,
   buildApiGroupCallParticipant,
   buildPhoneCall,
   getGroupCallId,
@@ -1097,6 +1098,24 @@ export function updater(update: Update) {
         '@type': 'updateGroupCallParticipants',
         groupCallId,
         participants: update.participants.map(buildApiGroupCallParticipant),
+      });
+    }
+  } else if (update instanceof GramJs.UpdateGroupCallMessage) {
+    const groupCallId = getGroupCallId(update.call);
+    if (groupCallId) {
+      sendApiUpdate({
+        '@type': 'updateGroupCallMessage',
+        groupCallId,
+        message: buildApiGroupCallMessage(update.message),
+      });
+    }
+  } else if (update instanceof GramJs.UpdateDeleteGroupCallMessages) {
+    const groupCallId = getGroupCallId(update.call);
+    if (groupCallId) {
+      sendApiUpdate({
+        '@type': 'deleteGroupCallMessages',
+        groupCallId,
+        messageIds: update.messages,
       });
     }
   } else if (update instanceof GramJs.UpdatePendingJoinRequests) {

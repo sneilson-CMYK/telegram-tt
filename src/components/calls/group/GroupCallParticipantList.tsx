@@ -12,7 +12,10 @@ import useInfiniteScroll from '../../../hooks/useInfiniteScroll';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 
+import Icon from '../../common/icons/Icon';
+import Badge from '../../ui/Badge';
 import InfiniteScroll from '../../ui/InfiniteScroll';
+import ListItem from '../../ui/ListItem';
 import SearchInput from '../../ui/SearchInput';
 import GroupCallParticipant from './GroupCallParticipant';
 
@@ -25,9 +28,12 @@ type OwnProps = {
   pinnedCameraIds: Set<string>;
   // The unread messages from each participant
   unreadCounts?: Record<string, number>;
+  roomChatUnreadCount?: number;
   onTogglePinCamera: (participantId: string) => void;
   // Opens the chat with a participant. Without it, a row opens the participant's menu.
   onOpenChat?: (participantId: string) => void;
+  // Opens the call's own chat, which has a row above the participants then
+  onOpenRoomChat?: NoneToVoidFunction;
 };
 
 type StateProps = {
@@ -56,8 +62,10 @@ const GroupCallParticipantList = ({
   pinnableCameraIds,
   pinnedCameraIds,
   unreadCounts,
+  roomChatUnreadCount,
   onTogglePinCamera,
   onOpenChat,
+  onOpenRoomChat,
 }: OwnProps & StateProps) => {
   const {
     loadMoreGroupCallParticipants,
@@ -167,6 +175,17 @@ const GroupCallParticipantList = ({
           ))}
         </div>
       </div>
+      {onOpenRoomChat && (
+        <ListItem
+          leftElement={<Icon name="comments" className={styles.roomChatIcon} />}
+          rightElement={<Badge text={roomChatUnreadCount ? lang.number(roomChatUnreadCount) : undefined} />}
+          className={styles.roomChat}
+          ripple
+          onClick={onOpenRoomChat}
+        >
+          <span className={styles.roomChatTitle}>{lang('GroupCallRoomChat')}</span>
+        </ListItem>
+      )}
       {!orderedParticipantIds.length && Boolean(participants) && (
         <div className={styles.noMatches}>{lang('GroupCallNoMatches')}</div>
       )}

@@ -71,3 +71,35 @@
   color: var(--color-text-secondary);
   text-align: center;
 }
+
+// The call's own chat, above the participants
+.roomChat {
+  :global(.ListItem-button) {
+    --color-chat-hover: rgba(255, 255, 255, 0.04);
+
+    align-items: center;
+    min-height: 2rem;
+    padding: 0.25rem 0.5rem;
+  }
+}
+
+.roomChatIcon {
+  width: 1.5rem;
+  margin-right: 0.5rem;
+
+  font-size: 1.25rem;
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.roomChatTitle {
+  overflow: hidden;
+  flex: 1;
+
+  min-width: 0;
+
+  font-size: 0.875rem;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

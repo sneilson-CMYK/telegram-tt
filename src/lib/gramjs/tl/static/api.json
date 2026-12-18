@@ -425,6 +425,7 @@
     "phone.toggleGroupCallStartSubscription",
     "phone.joinGroupCallPresentation",
     "phone.leaveGroupCallPresentation",
+    "phone.sendGroupCallMessage",
     "phone.getCallConfig",
     "phone.requestCall",
     "phone.acceptCall",

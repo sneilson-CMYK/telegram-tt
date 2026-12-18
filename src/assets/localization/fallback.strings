@@ -4521,6 +4521,9 @@
 "GroupCallHideStalledCameras" = "Hide cameras not sending video";
 "GroupCallPinChatCameras" = "Pin on message";
 "GroupCallChatReplyTo" = "Reply to {user}";
+"GroupCallRoomChat" = "Room chat";
+"GroupCallRoomChatEmpty" = "No messages in the room yet";
+"GroupCallRoomChatOff" = "Messages are turned off in this video chat";
 "GroupCallChatEditing" = "Editing";
 "GroupCallEmoji" = "Emoji";
 "GroupCallPopOutCall" = "Keep on top in its own window";

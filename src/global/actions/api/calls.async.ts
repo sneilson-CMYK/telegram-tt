@@ -11,9 +11,12 @@ import {
 } from '../../../lib/vibecalls';
 import { logDebugMessage } from '../../../util/debugConsole';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
+import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
+  addGroupCallMessage,
+  deleteGroupCallMessages,
   removeGroupCall,
   updateActiveGroupCall,
 } from '../../reducers/calls';
@@ -28,6 +31,9 @@ import { getGroupCallAudioContext, getGroupCallAudioElement, removeGroupCallAudi
 import { loadFullChat } from './chats';
 
 const HANG_UP_UI_DELAY = 500;
+
+// One's own messages in a call's chat count down from here until the server gives them their IDs
+let lastLocalMessageId = 0;
 
 addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<void> => {
   const {
@@ -159,6 +165,28 @@ addActionHandler('toggleGroupCallMute', async (global, actions, payload): Promis
     muted,
     participant: user,
   });
+});
+
+// The message shows right away. The server sends it back as every participant gets it, which takes its place.
+addActionHandler('sendGroupCallMessage', async (global, actions, payload): Promise<void> => {
+  const { text } = payload;
+  const groupCall = selectActiveGroupCall(global);
+  const senderId = groupCall?.localJoinAsId ?? global.currentUserId;
+  if (!groupCall || !senderId) return;
+
+  lastLocalMessageId--;
+  const localId = lastLocalMessageId;
+  global = addGroupCallMessage(global, groupCall.id, {
+    id: localId, senderId, date: getServerTime(), text: { text },
+  });
+  setGlobal(global);
+
+  const isSent = await callApi('sendGroupCallMessage', { call: groupCall, text });
+  if (isSent) return;
+
+  global = getGlobal();
+  global = deleteGroupCallMessages(global, groupCall.id, [localId]);
+  setGlobal(global);
 });
 
 addActionHandler('toggleGroupCallPresentation', async (global, actions, payload): Promise<void> => {

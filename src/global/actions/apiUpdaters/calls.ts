@@ -8,7 +8,9 @@ import { onTickEnd } from '../../../util/schedulers';
 import { callApi } from '../../../api/gramjs';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { updateChat, updateChatFullInfo } from '../../reducers';
-import { removeGroupCall, updateGroupCall, updateGroupCallParticipant } from '../../reducers/calls';
+import {
+  addGroupCallMessage, deleteGroupCallMessages, removeGroupCall, updateGroupCall, updateGroupCallParticipant,
+} from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
 import { selectChat } from '../../selectors';
 import { selectGroupCall, selectPhoneCallUser } from '../../selectors/calls';
@@ -86,6 +88,12 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         }, true);
       }
       return global;
+    }
+    case 'updateGroupCallMessage': {
+      return addGroupCallMessage(global, update.groupCallId, update.message);
+    }
+    case 'deleteGroupCallMessages': {
+      return deleteGroupCallMessages(global, update.groupCallId, update.messageIds);
     }
     case 'updatePhoneCall': {
       if (!ARE_CALLS_SUPPORTED) return undefined;

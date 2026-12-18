@@ -79,12 +79,15 @@ import GroupCallFloatingWindow from './GroupCallFloatingWindow';
 import GroupCallMagnifiedVideo from './GroupCallMagnifiedVideo';
 import GroupCallParticipantList from './GroupCallParticipantList';
 import GroupCallParticipantVideo from './GroupCallParticipantVideo';
+import GroupCallRoomChat from './GroupCallRoomChat';
 import GroupCallStalledCameras from './GroupCallStalledCameras';
 import MicrophoneButton from './MicrophoneButton';
 
 import styles from './GroupCall.module.scss';
 
 const INTERSECTION_THROTTLE = 200;
+// Stands for the call's own chat where a participant's chat is named by the participant's ID
+const ROOM_CHAT_ID = 'room';
 const ASPECT_RATIO_TOLERANCE = 0.03;
 // The speaker view keeps showing a speaker for at least this long after they stop talking
 const SPEAKER_HOLD_DURATION = 2000;
@@ -145,6 +148,9 @@ type StateProps = {
   accessHash?: string;
   inviteHash?: string;
   chatId?: string;
+  // The latest message of the call's own chat
+  lastRoomMessageId?: number;
+  isLastRoomMessageOwn: boolean;
 };
 
 const GroupCall = ({
@@ -162,6 +168,8 @@ const GroupCall = ({
   accessHash,
   inviteHash,
   chatId,
+  lastRoomMessageId,
+  isLastRoomMessageOwn,
 }: OwnProps & StateProps) => {
   const {
     toggleGroupCallVideo,
@@ -537,7 +545,7 @@ const GroupCall = ({
   const canPinVideo = videoParticipants.length > 1 && !isMobile;
 
   const canMagnifyVideo = isLandscapeLayout && videoParticipants.length > 1;
-  // The participant whose chat takes the place of the participants list
+  // The participant whose chat takes the place of the participants list, or `ROOM_CHAT_ID` for the call's own chat
   const [chatPeerId, setChatPeerId] = useState<string | undefined>();
 
   // The participants and the gallery of videos each sit in their place or float as a window of their own
@@ -573,6 +581,22 @@ const GroupCall = ({
   const isParticipantsShown = isParticipantsFloating ? isParticipantsWindowOpen : isSidePanelShown;
   const isChatPanelShown = isVideoLayout && isParticipantsShown && Boolean(chatPeerId);
 
+  // The messages of the call's own chat that came while it was out of sight
+  const isRoomChatShown = isChatPanelShown && chatPeerId === ROOM_CHAT_ID;
+  const [roomChatUnreadCount, setRoomChatUnreadCount] = useState(0);
+  const countRoomMessage = useLastCallback((prevLastRoomMessageId?: number) => {
+    if (isRoomChatShown) {
+      setRoomChatUnreadCount(0);
+      return;
+    }
+
+    const isNew = lastRoomMessageId !== undefined && lastRoomMessageId !== prevLastRoomMessageId;
+    if (isNew && !isLastRoomMessageOwn) setRoomChatUnreadCount(roomChatUnreadCount + 1);
+  });
+  useEffectWithPrevDeps(([prevLastRoomMessageId]) => {
+    countRoomMessage(prevLastRoomMessageId);
+  }, [lastRoomMessageId, isRoomChatShown, countRoomMessage]);
+
   // Joining the IDs keeps the list stable while participants update on every amplitude change
   const chatParticipants = Object.values(participants).filter(({ isUser, isSelf }) => isUser && !isSelf);
   const chatPeerIdsKey = chatParticipants.map(({ id }) => id).join(',');
@@ -592,6 +616,7 @@ const GroupCall = ({
   const chatUnreadTotal = useMemo(() => {
     return Object.values(chatUnreadCounts).reduce((total, count) => total + count, 0);
   }, [chatUnreadCounts]);
+  const unreadTotal = chatUnreadTotal + roomChatUnreadCount;
 
   // The videos wanted on the stage. A pinned video whose tile is gone (a camera that stalls, restarts or is turned
   // off) stays wanted, takes no room meanwhile and comes back to the stage with its tile. Kept for a reload or a rejoin
@@ -789,6 +814,10 @@ const GroupCall = ({
 
   const handleCloseChat = useLastCallback(() => {
     setChatPeerId(undefined);
+  });
+
+  const handleOpenRoomChat = useLastCallback(() => {
+    handleOpenChat(ROOM_CHAT_ID);
   });
 
   const handleToggleParticipantsPanel = useLastCallback(() => {
@@ -1117,6 +1146,10 @@ const GroupCall = ({
   }
 
   function renderChat() {
+    if (chatPeerId === ROOM_CHAT_ID) {
+      return <GroupCallRoomChat groupCallId={groupCallId} onBack={handleCloseChat} />;
+    }
+
     return (
       <GroupCallChatConversation
         key={chatPeerId}
@@ -1138,9 +1171,11 @@ const GroupCall = ({
         pinnableCameraIds={pinnableCameraIds}
         pinnedCameraIds={pinnedCameraIds}
         unreadCounts={chatUnreadCounts}
+        roomChatUnreadCount={roomChatUnreadCount}
         onTogglePinCamera={handleTogglePinnedCamera}
         // The chats are part of the call window with videos
         onOpenChat={isVideoLayout ? handleOpenChat : undefined}
+        onOpenRoomChat={isVideoLayout ? handleOpenRoomChat : undefined}
       />
     );
   }
@@ -1367,8 +1402,8 @@ const GroupCall = ({
                 iconName: 'group',
                 label: lang('GroupCallParticipants'),
                 // Counts the unread messages while there are any
-                badge: lang.number(chatUnreadTotal || shownParticipantsCount),
-                badgeClassName: chatUnreadTotal ? styles.toolbarBadgeUnread : undefined,
+                badge: lang.number(unreadTotal || shownParticipantsCount),
+                badgeClassName: unreadTotal ? styles.toolbarBadgeUnread : undefined,
                 className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
                 onClick: handleToggleParticipantsPanel,
               })}
@@ -1809,8 +1844,9 @@ function checkIsPanelVideo(layout: VideoLayout) {
 export default memo(withGlobal<OwnProps>(
   (global, { groupCallId }): Complete<StateProps> => {
     const {
-      connectionState, title, participants, participantsCount, chatId, accessHash, inviteHash,
+      connectionState, title, participants, participantsCount, chatId, accessHash, inviteHash, messages, localJoinAsId,
     } = selectGroupCall(global, groupCallId) || {};
+    const lastRoomMessage = messages?.[messages.length - 1];
 
     const chat = chatId ? selectChat(global, chatId) : undefined;
     const currentMessageList = selectCurrentMessageList(global);
@@ -1832,6 +1868,8 @@ export default memo(withGlobal<OwnProps>(
       accessHash,
       inviteHash,
       chatId,
+      lastRoomMessageId: lastRoomMessage?.id,
+      isLastRoomMessageOwn: lastRoomMessage?.senderId === (localJoinAsId ?? global.currentUserId),
     };
   },
 )(GroupCall));

@@ -5,6 +5,17 @@ import type {
   VideoRotation,
   VideoState,
 } from '../../lib/vibecalls';
+import type { ApiFormattedText } from './messages';
+// A message of a call's own chat, which every participant sees and which is gone with the call
+export type ApiGroupCallMessage = {
+  // Negative for one's own message until the server has it
+  id: number;
+  senderId: string;
+  date: number;
+  text: ApiFormattedText;
+  isFromAdmin?: boolean;
+};
+
 export type ApiPhoneCallConfig = {
   shouldUseSctp: boolean;
 };
@@ -22,6 +33,9 @@ export interface ApiGroupCall {
   joinDateAsc?: true;
   scheduleStartSubscribed?: true;
   participantsCount: number;
+  areMessagesEnabled?: boolean;
+  // The latest messages of the call's chat, received while the call is joined
+  messages?: ApiGroupCallMessage[];
   params?: any;
   title?: string;
   streamDcId?: number;

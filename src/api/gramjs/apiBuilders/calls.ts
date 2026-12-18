@@ -8,10 +8,11 @@ import type {
   SsrcGroup,
 } from '../../../lib/vibecalls';
 import type {
-  ApiGroupCall, ApiPhoneCall, ApiPhoneCallConfig, ApiPhoneCallCustomParameters,
+  ApiGroupCall, ApiGroupCallMessage, ApiPhoneCall, ApiPhoneCallConfig, ApiPhoneCallCustomParameters,
 } from '../../types';
 
 import { CALL_PROTOCOL_LIBRARY_VERSIONS } from '../../../config';
+import { buildApiFormattedText } from './common';
 import { getApiChatIdFromMtpPeer, isMtpPeerUser } from './peers';
 
 type ParsedPhoneCallParameters = {
@@ -133,7 +134,7 @@ export function buildApiGroupCall(groupCall: GramJs.TypeGroupCall): ApiGroupCall
 
   const {
     version, participantsCount, streamDcId, scheduleDate, canChangeJoinMuted, joinMuted, canStartVideo,
-    scheduleStartSubscribed,
+    scheduleStartSubscribed, messagesEnabled,
   } = groupCall;
 
   return {
@@ -149,7 +150,18 @@ export function buildApiGroupCall(groupCall: GramJs.TypeGroupCall): ApiGroupCall
     joinMuted,
     canStartVideo,
     scheduleStartSubscribed,
+    areMessagesEnabled: messagesEnabled,
     participants: {},
+  };
+}
+
+export function buildApiGroupCallMessage(message: GramJs.GroupCallMessage): ApiGroupCallMessage {
+  return {
+    id: message.id,
+    senderId: getApiChatIdFromMtpPeer(message.fromId),
+    date: message.date,
+    text: buildApiFormattedText(message.message),
+    isFromAdmin: message.fromAdmin,
   };
 }
 

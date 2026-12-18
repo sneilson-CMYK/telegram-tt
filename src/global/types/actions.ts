@@ -2987,6 +2987,9 @@ export interface ActionPayloads {
   toggleGroupCallPresentation: {
     value?: boolean;
   } | undefined;
+  sendGroupCallMessage: {
+    text: string;
+  };
   leaveGroupCall: ({
     isFromLibrary?: boolean;
     shouldDiscard?: boolean;

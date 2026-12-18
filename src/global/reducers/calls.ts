@@ -1,4 +1,4 @@
-import type { ApiGroupCall } from '../../api/types';
+import type { ApiGroupCall, ApiGroupCallMessage } from '../../api/types';
 import type { GroupCallParticipant } from '../../lib/vibecalls';
 import type { GlobalState } from '../types';
 
@@ -6,6 +6,9 @@ import { omit } from '../../util/iteratees';
 import { selectChat } from '../selectors';
 import { selectGroupCall } from '../selectors/calls';
 import { updateChatFullInfo } from './chats';
+
+// How many messages of a call's chat are kept
+const GROUP_CALL_MESSAGES_LIMIT = 200;
 
 export function updateGroupCall<T extends GlobalState>(
   global: T,
@@ -44,6 +47,35 @@ export function updateGroupCall<T extends GlobalState>(
       },
     },
   };
+}
+
+// One's own message is shown right away with a negative ID. The copy the server sends back takes its place.
+export function addGroupCallMessage<T extends GlobalState>(
+  global: T, groupCallId: string, message: ApiGroupCallMessage,
+): T {
+  const groupCall = selectGroupCall(global, groupCallId);
+  if (!groupCall) return global;
+
+  const messages = groupCall.messages || [];
+  if (messages.some(({ id }) => id === message.id)) return global;
+
+  const localIndex = message.id > 0 ? messages.findIndex(({ id, senderId, text }) => (
+    id < 0 && senderId === message.senderId && text.text === message.text.text
+  )) : -1;
+  const newMessages = localIndex !== -1
+    ? [...messages.slice(0, localIndex), message, ...messages.slice(localIndex + 1)]
+    : [...messages, message];
+
+  return updateGroupCall(global, groupCallId, { messages: newMessages.slice(-GROUP_CALL_MESSAGES_LIMIT) });
+}
+
+export function deleteGroupCallMessages<T extends GlobalState>(
+  global: T, groupCallId: string, messageIds: number[],
+): T {
+  const messages = selectGroupCall(global, groupCallId)?.messages;
+  if (!messages?.some(({ id }) => messageIds.includes(id))) return global;
+
+  return updateGroupCall(global, groupCallId, { messages: messages.filter(({ id }) => !messageIds.includes(id)) });
 }
 
 export function removeGroupCall<T extends GlobalState>(

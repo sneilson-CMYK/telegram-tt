@@ -1,5 +1,5 @@
 import { Api as GramJs } from '../../../lib/gramjs';
-import { generateRandomInt32 } from '../../../lib/gramjs/Helpers';
+import { generateRandomBigInt, generateRandomInt32 } from '../../../lib/gramjs/Helpers';
 
 import type { JoinGroupCallPayload } from '../../../lib/vibecalls';
 import type {
@@ -49,6 +49,22 @@ export async function getGroupCall({
   return {
     groupCall: buildApiGroupCall(result.call),
   };
+}
+
+// Sends a message to the call's own chat. The server answers with the message as every participant gets it.
+export function sendGroupCallMessage({
+  call, text,
+}: {
+  call: ApiGroupCall;
+  text: string;
+}) {
+  return invokeRequest(new GramJs.phone.SendGroupCallMessage({
+    call: buildInputGroupCall(call),
+    randomId: generateRandomBigInt(),
+    message: new GramJs.TextWithEntities({ text, entities: [] }),
+  }), {
+    shouldReturnTrue: true,
+  });
 }
 
 export function discardGroupCall({

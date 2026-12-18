@@ -10,7 +10,7 @@ import type { ThreadId, ThreadReadState, TranslationTone } from '../../types';
 import type { RegularLangFnParameters } from '../../util/localization';
 import type { ApiBotCommand, ApiBotMenuButton } from './bots';
 import type {
-  ApiGroupCall, ApiPhoneCall,
+  ApiGroupCall, ApiGroupCallMessage, ApiPhoneCall,
 } from './calls';
 import type {
   ApiChat,
@@ -742,6 +742,18 @@ export type ApiUpdateGroupCallParticipants = {
   nextOffset?: string;
 };
 
+export type ApiUpdateGroupCallMessage = {
+  '@type': 'updateGroupCallMessage';
+  groupCallId: string;
+  message: ApiGroupCallMessage;
+};
+
+export type ApiDeleteGroupCallMessages = {
+  '@type': 'deleteGroupCallMessages';
+  groupCallId: string;
+  messageIds: number[];
+};
+
 export type ApiUpdatePendingJoinRequests = {
   '@type': 'updatePendingJoinRequests';
   chatId: string;
@@ -1102,7 +1114,8 @@ export type ApiUpdate = (
   ApiUpdateJoinChatWebViewDecision |
   ApiUpdateDefaultNotifySettings | ApiUpdatePeerNotifySettings | ApiUpdatePeerBlocked | ApiUpdatePrivacy |
   ApiUpdateServerTimeOffset | ApiUpdateMessageReactions | ApiUpdateSavedReactionTags |
-  ApiUpdateGroupCallParticipants | ApiUpdateGroupCallConnection | ApiUpdateGroupCall | ApiUpdateGroupCallStreams |
+  ApiUpdateGroupCallParticipants | ApiUpdateGroupCallMessage | ApiDeleteGroupCallMessages |
+  ApiUpdateGroupCallConnection | ApiUpdateGroupCall | ApiUpdateGroupCallStreams |
   ApiUpdateGroupCallConnectionState | ApiUpdateGroupCallLeavePresentation | ApiUpdateGroupCallChatId |
   ApiUpdateGroupCallVideoActivity |
   ApiUpdatePendingJoinRequests | ApiUpdatePaymentStateCompleted |
