@@ -72,8 +72,9 @@
   margin-right: 0.5rem;
 }
 
-// What sets a participant apart in the compact row, before the microphone
-.compactIndicators {
+// What sets a participant apart, before the microphone: a camera or a shared screen, and in the compact row what
+// its missing status line would tell
+.indicators {
   display: flex;
   flex-shrink: 0;
   gap: 0.25rem;
@@ -102,6 +103,11 @@
 .compactIndicatorRed {
   display: flex;
   color: #ff706f;
+}
+
+.indicatorGreen {
+  display: flex;
+  color: #57bc6c;
 }
 
 .compactVolume {

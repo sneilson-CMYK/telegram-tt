@@ -50,8 +50,10 @@ const GroupCallParticipant = ({
   const menuRef = useRef<HTMLDivElement>();
 
   const {
-    isSelf, isMutedByMe, isMuted, hasVideoStream, hasPresentationStream,
+    isSelf, isMutedByMe, isMuted,
   } = participant;
+  const hasCamera = Boolean(participant.video);
+  const hasScreen = Boolean(participant.presentation);
   const isSpeaking = (participant.amplitude || 0) > THRESHOLD;
   const isRaiseHand = Boolean(participant.raiseHandRating);
 
@@ -123,23 +125,35 @@ const GroupCallParticipant = ({
   // The compact row has no room for the status line, so what sets the participant apart shows as small icons
   const hasCompactVolume = !isMutedByMe && Boolean(participant.volume)
     && participant.volume !== GROUP_CALL_DEFAULT_VOLUME;
-  const compactIndicators = isCompact && (isRaiseHand || isMutedByMe || hasCompactVolume) ? (
-    <span className={styles.compactIndicators}>
-      {isRaiseHand && (
+  const hasCompactIndicators = isCompact && (isRaiseHand || isMutedByMe || hasCompactVolume);
+  // A camera or a shared screen shows in every row
+  const indicators = hasCompactIndicators || hasCamera || hasScreen ? (
+    <span className={styles.indicators}>
+      {isCompact && isRaiseHand && (
         <span className={styles.compactIndicatorBlue} title={lang('WantsToSpeak')}>
           <Icon name="hand-stop" ariaLabel={lang('WantsToSpeak')} />
         </span>
       )}
-      {isMutedByMe && (
+      {isCompact && isMutedByMe && (
         <span className={styles.compactIndicatorRed} title={lang('VoipGroupMutedForMe')}>
           <Icon name="speaker-muted-story" ariaLabel={lang('VoipGroupMutedForMe')} />
         </span>
       )}
-      {hasCompactVolume && (
+      {isCompact && hasCompactVolume && (
         <span className={styles.compactVolume}>
           <Icon name="speaker" />
           {formatGroupCallVolume(participant)}
           %
+        </span>
+      )}
+      {hasScreen && (
+        <span className={styles.indicatorGreen} title={lang('CallScreencast')}>
+          <Icon name="share-screen" ariaLabel={lang('CallScreencast')} />
+        </span>
+      )}
+      {hasCamera && (
+        <span className={styles.indicatorGreen} title={lang('GroupCallFilterCamera')}>
+          <Icon name="video" ariaLabel={lang('GroupCallFilterCamera')} />
         </span>
       )}
     </span>
@@ -150,7 +164,7 @@ const GroupCallParticipant = ({
       leftElement={<Avatar peer={peer} size={isCompact ? 'mini' : undefined} className={styles.avatar} />}
       rightElement={(
         <>
-          {compactIndicators}
+          {indicators}
           <OutlinedMicrophoneIcon participant={participant} className={styles.icon} />
         </>
       )}
@@ -165,8 +179,6 @@ const GroupCallParticipant = ({
       <FullNameTitle peer={peer} withEmojiStatus className={styles.title} />
       {!isCompact && (
         <span className={buildClassName(styles.subtitle, 'subtitle', aboutColor)}>
-          {hasPresentationStream && <Icon name="share-screen" />}
-          {hasVideoStream && <Icon name="video" />}
           {hasCustomVolume && <Icon name="speaker" />}
           <span className={styles.subtitleText}>{renderText(aboutText)}</span>
         </span>
