@@ -240,6 +240,11 @@
   pointer-events: none;
 }
 
+// Wrapped around the pinned videos, the gallery spans them, so only its tiles take clicks
+.galleryWrapped {
+  pointer-events: none;
+}
+
 .galleryWindow .gridVideos {
   position: relative;
   inset: auto;

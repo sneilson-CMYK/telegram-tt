@@ -1319,7 +1319,10 @@ const GroupCall = ({
               defaultWidth={GALLERY_WINDOW_WIDTH}
               defaultHeight={GALLERY_WINDOW_HEIGHT}
               defaultCorner="bottomLeft"
-              className={isGalleryFloating ? styles.galleryWindow : undefined}
+              className={buildClassName(
+                isGalleryFloating && styles.galleryWindow,
+                videoRegions.isGridWrapped && styles.galleryWrapped,
+              )}
               ownWindowClassName={rootClassName}
               onDock={handleDockGallery}
               onClose={handleHideGallery}
