@@ -45,10 +45,10 @@ const GRID_SCROLL_THROTTLE = 200;
 // The grid scrollbar can only be measured once the grid is taller than it
 const MIN_MEASURABLE_GRID_HEIGHT = 50;
 const [LOWEST_LAYER_HEIGHT, MIDDLE_LAYER_HEIGHT] = GROUP_CALL_VIDEO_HEIGHTS;
-// A tile taller than the lowest layer by this factor asks for the middle one
-const MIDDLE_LAYER_MIN_SCALE = 1.2;
+// With nothing pinned, a tile of the grid taller than the lowest layer by this factor asks for the middle one
+const MIDDLE_LAYER_MIN_SCALE = 2;
 // A tile that has the middle layer keeps it until it gets smaller than this
-const MIDDLE_LAYER_KEEP_SCALE = 0.95;
+const MIDDLE_LAYER_KEEP_SCALE = 1.6;
 
 export type VideoLayout = {
   participantId: string;
@@ -168,7 +168,6 @@ export default function useGroupCallVideoLayout({
       item.x + item.width > scrollLeft - preloadWidth
       && item.x < scrollLeft + viewportWidth + preloadWidth
     );
-    const visibleOtherItemsCount = otherItems.filter(checkIsVisible).length;
 
     const now = Date.now();
     const lastVisibleTimes = lastVisibleTimesRef.current;
@@ -188,14 +187,14 @@ export default function useGroupCallVideoLayout({
       return true;
     };
 
-    // The full layer takes several times the data of the middle one, so only a video shown alone asks for it.
-    // The magnified video does too, see below.
-    const isLoneVideo = stageItems.length === 1 && !visibleOtherItemsCount;
-
-    // The other videos get one of the two lower layers. Switching layers interrupts the picture, and the rows
-    // change their height a little whenever a video comes or goes, so a tile near the limit keeps its layer.
+    // The data goes to the pinned videos. The grid next to them shows previews, which all come in the lowest layer.
+    // With nothing pinned only large tiles, as when few cameras are on, get the middle one. Switching layers interrupts
+    // the picture, and the rows change their height a little whenever a video comes or goes, so a tile near the limit
+    // keeps its layer.
     const middleLayerKeys = new Set<string>();
-    const pickLayerHeight = (item: VideoLayout) => {
+    const pickGridLayerHeight = (item: VideoLayout) => {
+      if (stageItems.length) return LOWEST_LAYER_HEIGHT;
+
       const key = buildVideoKey(item.participantId, item.type);
       const scale = item.height * pixelRatio / LOWEST_LAYER_HEIGHT;
       const minScale = middleLayerKeysRef.current.has(key) ? MIDDLE_LAYER_KEEP_SCALE : MIDDLE_LAYER_MIN_SCALE;
@@ -224,10 +223,11 @@ export default function useGroupCallVideoLayout({
       requestHeight(magnifiedItem, Math.min(containerSize.height, containerSize.width / aspectRatio) * pixelRatio);
     }
     stageItems.forEach((item) => {
-      requestHeight(item, isLoneVideo ? item.height * pixelRatio : pickLayerHeight(item));
+      // A pinned video comes in the layer its size calls for, and never in the lowest one
+      requestHeight(item, Math.max(item.height * pixelRatio, MIDDLE_LAYER_HEIGHT));
     });
     otherItems.forEach((item) => {
-      requestHeight(item, checkIsKept(item) ? pickLayerHeight(item) : 0);
+      requestHeight(item, checkIsKept(item) ? pickGridLayerHeight(item) : 0);
     });
     const otherKeys = new Set(otherItems.map((item) => buildVideoKey(item.participantId, item.type)));
     Array.from(lastVisibleTimes.keys()).forEach((key) => {
