@@ -513,18 +513,29 @@
 @container (max-width: 70rem) {
   .toolbarButton {
     min-width: 2.5rem;
+
+    :global(.with-icon-top) {
+      flex-direction: row;
+      align-items: center;
+    }
+
+    :global(.icon) {
+      margin-bottom: 0;
+    }
   }
 
   .toolbarLabel {
     display: none;
   }
 
+  // Beside the icon, which it would cover without the label
   .toolbarBadge {
-    inset-inline-end: 0;
+    position: static;
+    margin-inline-start: 0.125rem;
   }
 }
 
-@container (max-width: 47rem) {
+@container (max-width: 51rem) {
   .toolbarButton {
     min-width: 2rem;
     padding-inline: 0.25rem;
@@ -532,6 +543,10 @@
 
   // The video options have it too
   .toolbarUnpinAll {
+    display: none;
+  }
+
+  .toolbarBadge:not(.toolbarBadgeUnread) {
     display: none;
   }
 
