@@ -180,6 +180,11 @@ const GroupCallChatConversation = ({
     if (replyMessageId) focusInput();
   }, [replyMessageId, focusInput]);
 
+  // Opening the conversation puts the cursor in the composer, once there is one
+  useEffect(() => {
+    if (canPost) focusInput();
+  }, [canPost, focusInput]);
+
   // What is typed is kept as the draft, except during an edit, which shows the message's text instead
   const updateText = useLastCallback((newText: string) => {
     setText(newText);

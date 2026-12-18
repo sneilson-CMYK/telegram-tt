@@ -101,7 +101,6 @@ const ChatList = ({
 
   const orderedIds = useFolderManagerForOrderedIds(resolvedFolderId);
   usePeerStoriesPolling(orderedIds);
-  useChatCallsPolling(orderedIds, isActive);
 
   const chatsHeight = (orderedIds?.length || 0) * CHAT_HEIGHT_PX;
   const archiveHeight = shouldDisplayArchive
@@ -115,6 +114,7 @@ const ChatList = ({
     ? Math.max(CHAT_LIST_SLICE, orderedIds?.length || 0)
     : CHAT_LIST_SLICE;
   const [viewportIds, getMore] = useInfiniteScroll(undefined, orderedIds, undefined, chatListSlice);
+  useChatCallsPolling(orderedIds, viewportIds, isActive);
 
   // Support <Alt>+<Up/Down> to navigate between chats
   useHotkeys(useMemo(() => (isActive && orderedIds?.length ? {

@@ -447,9 +447,12 @@ const Chat = ({
   const avatarColorClassName = shouldShowAutoDeleteBadge
     ? getPeerColorClass(getPeerColorKey(avatarPeer, true)!)
     : undefined;
-  const hasActiveCall = Boolean(chat.isCallActive && chat.isCallNotEmpty);
+  // A community shows the video chat of its most recent chat that has one
+  const callChatId = isCommunity
+    ? communityMembers?.find(({ peer: memberPeer }) => checkHasActiveCall(memberPeer))?.id
+    : checkHasActiveCall(chat) ? chatId : undefined;
   const hasAvatarCornerBadge = isAvatarOnlineShown || Boolean(chat.subscriptionUntil)
-    || shouldShowAutoDeleteBadge || hasActiveCall;
+    || shouldShowAutoDeleteBadge || Boolean(callChatId);
 
   const chatClassName = buildClassName(
     'Chat chat-item-clickable',
@@ -527,8 +530,13 @@ const Chat = ({
             </div>
           )}
         </div>
-        {hasActiveCall && (
-          <ChatCallStatus isMobile={isMobile} isSelected={isSelected} isActive={withInterfaceAnimations} />
+        {callChatId && (
+          <ChatCallStatus
+            chatId={callChatId}
+            isMobile={isMobile}
+            isSelected={isSelected}
+            isActive={withInterfaceAnimations}
+          />
         )}
       </div>
       <div className={buildClassName('info', isTagsMode && 'has-tags')}>
@@ -605,6 +613,10 @@ const Chat = ({
     </ListItem>
   );
 };
+
+function checkHasActiveCall(chat: ApiChat) {
+  return Boolean(chat.isCallActive && chat.isCallNotEmpty);
+}
 
 export default memo(withGlobal<OwnProps>(
   (global, {

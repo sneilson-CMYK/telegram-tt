@@ -4520,6 +4520,7 @@
 "GroupCallAutoScrollPages" = "Page by page";
 "GroupCallDataSaver" = "Data saver (lowest video quality)";
 "GroupCallHideStalledCameras" = "Hide cameras not sending video";
+"GroupCallPinChatCameras" = "Pin on message";
 "GroupCallChatReplyTo" = "Reply to {user}";
 "GroupCallChatEditing" = "Editing";
 "GroupCallEmoji" = "Emoji";

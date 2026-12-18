@@ -23,12 +23,12 @@
 }
 
 .root {
+  cursor: var(--custom-cursor, pointer);
+
   position: absolute;
   z-index: 1;
   right: 6px;
   bottom: 0;
-
-  overflow: hidden;
 
   width: 20px;
   height: 20px;
@@ -36,6 +36,20 @@
   border-radius: 50%;
 
   background-color: #0ac630;
+
+  transition: 0.15s ease-in-out transform;
+
+  // Makes the small mark easier to hit
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -0.375rem;
+    border-radius: 50%;
+  }
+
+  &:hover {
+    transform: scale(1.2);
+  }
 }
 
 .indicator {

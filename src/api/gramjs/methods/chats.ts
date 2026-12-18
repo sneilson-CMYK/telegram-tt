@@ -103,6 +103,10 @@ import {
 } from './client';
 import { getPassword } from './twoFaSettings';
 
+const UNAVAILABLE_CHAT_ERRORS = new Set(['CHANNEL_INVALID', 'CHANNEL_PRIVATE', 'CHAT_ID_INVALID', 'PEER_ID_INVALID']);
+// The chats whose records the server refuses to give, see `fetchChatRecords`
+const unavailableChatKeys = new Set<string>();
+
 type FullChatData = {
   fullInfo: ApiChatFullInfo;
   chats: ApiChat[];
@@ -2252,24 +2256,48 @@ export function setChannelMainProfileTab({ chat, tab }: { chat: ApiChat; tab: Ap
 // Asks for fresh records of the given groups and channels. What a record tells, such as whether a video chat is
 // running, is applied from the response like from any other one.
 export async function fetchChatCallFlags({ chats }: { chats: ApiChat[] }) {
-  const channels = chats.filter(({ id, accessHash }) => getEntityTypeById(id) === 'channel' && accessHash);
-  const groups = chats.filter(({ id }) => getEntityTypeById(id) === 'chat');
+  const availableChats = chats.filter((chat) => !unavailableChatKeys.has(buildChatAccessKey(chat)));
 
-  const [channelsResult, groupsResult] = await Promise.all([
-    channels.length ? invokeRequest(new GramJs.channels.GetChannels({
-      id: channels.map(({ id, accessHash }) => buildInputChannel(id, accessHash)),
-    }), { shouldIgnoreErrors: true }) : undefined,
-    groups.length ? invokeRequest(new GramJs.messages.GetChats({
-      id: groups.map(({ id }) => buildInputChat(id)),
-    }), { shouldIgnoreErrors: true }) : undefined,
+  await Promise.all([
+    fetchChatRecords(
+      availableChats.filter(({ id, accessHash }) => getEntityTypeById(id) === 'channel' && accessHash),
+      (channels) => new GramJs.channels.GetChannels({
+        id: channels.map(({ id, accessHash }) => buildInputChannel(id, accessHash)),
+      }),
+    ),
+    fetchChatRecords(
+      availableChats.filter(({ id }) => getEntityTypeById(id) === 'chat'),
+      (groups) => new GramJs.messages.GetChats({
+        id: groups.map(({ id }) => buildInputChat(id)),
+      }),
+    ),
   ]);
+}
 
-  return [...(channelsResult?.chats || []), ...(groupsResult?.chats || [])]
-    .map((chat) => buildApiChatFromPreview(chat))
-    .filter(Boolean)
-    .map(({
-      id, isMin, isCallActive, isCallNotEmpty,
-    }) => ({
-      id, isMin, isCallActive, isCallNotEmpty,
-    }));
+// One chat that is no longer available fails the request for all of them. The chats are then asked for in halves until
+// that one is found, and it is left out from then on.
+async function fetchChatRecords(
+  chats: ApiChat[],
+  buildRequest: (chats: ApiChat[]) => GramJs.channels.GetChannels | GramJs.messages.GetChats,
+): Promise<void> {
+  if (!chats.length) return;
+
+  try {
+    await invokeRequest(buildRequest(chats), { shouldThrow: true });
+  } catch (err) {
+    if (!(err instanceof RPCError) || !UNAVAILABLE_CHAT_ERRORS.has(err.errorMessage)) return;
+
+    if (chats.length === 1) {
+      unavailableChatKeys.add(buildChatAccessKey(chats[0]));
+      return;
+    }
+
+    const middle = Math.ceil(chats.length / 2);
+    await fetchChatRecords(chats.slice(0, middle), buildRequest);
+    await fetchChatRecords(chats.slice(middle), buildRequest);
+  }
+}
+
+function buildChatAccessKey({ id, accessHash }: ApiChat) {
+  return `${id}_${accessHash}`;
 }

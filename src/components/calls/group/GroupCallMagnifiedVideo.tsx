@@ -82,7 +82,7 @@ const GroupCallMagnifiedVideo = ({
       <Button
         round
         size="smaller"
-        color="translucent"
+        color="dark"
         className={styles.closeButton}
         ariaLabel={lang('MediaZoomOut')}
         iconName="zoom-out"

@@ -127,10 +127,6 @@
   white-space: pre;
 }
 
-.bigger {
-  font-size: 1.25rem;
-}
-
 .subtitle {
   overflow: hidden;
   display: inline-block;
@@ -196,28 +192,16 @@
   width: calc(100% - var(--panel-width));
 }
 
-.videosHeader {
-  display: flex;
-  align-items: center;
-  padding: 0.375rem 0.875rem;
-
-  :global(body.is-tauri) .root:not(.appFullscreen) & {
-    padding-left: var(--window-controls-width);
-  }
-}
-
-.videosHeaderActions {
-  display: flex;
-  gap: 0.375rem;
-  align-items: center;
-  margin-left: auto;
-}
-
 .videosContent {
   position: relative;
   flex-grow: 1;
   min-height: 0;
-  margin: 0.1875rem 0.625rem 0.5rem;
+  margin: 0.375rem 0.25rem 0.25rem;
+
+  // Keeps the videos clear of the window controls
+  :global(body.is-tauri) .root:not(.appFullscreen) & {
+    margin-top: 2.5rem;
+  }
 }
 
 // Shown when nothing else is: the gallery is hidden and no video is pinned
@@ -242,8 +226,15 @@
   position: absolute;
   // The padding leaves room for the speaking outline of the edge videos
   inset: -0.125rem;
-  overflow: hidden scroll;
+  overflow: hidden;
   padding: 0.125rem;
+}
+
+// The scrollbar takes room from the videos, so it is shown only when they do not fit
+.gridVideosScrollable {
+  overflow-x: scroll;
+  // At its ends, a touchpad does not go on to the previous page, which would leave the call
+  overscroll-behavior-x: contain;
 }
 
 .galleryWindow .gridVideos {
@@ -295,15 +286,6 @@
   }
 }
 
-.videosSplitterVertical {
-  cursor: col-resize;
-
-  &::after {
-    width: 0.25rem;
-    height: 3rem;
-  }
-}
-
 .actions {
   position: absolute;
   z-index: 2;
@@ -321,11 +303,13 @@
   position: relative;
   z-index: 3;
 
+  // Narrower than its buttons, as beside the side panel, it drops their labels, see below
+  container-type: inline-size;
   display: flex;
   flex-shrink: 0;
   align-items: center;
 
-  padding: 0.375rem 0.75rem;
+  padding: 0.25rem 0.5rem;
   border-top: 0.0625rem solid var(--group-call-panel-header-border-color);
 
   background: #1a1a1a;
@@ -340,25 +324,38 @@
   min-width: 0;
 }
 
+.toolbarTitle {
+  margin-inline-start: 0.25rem;
+  font-size: 0.9375rem;
+}
+
+// The title takes the room the buttons leave and is cut short to fit it
+.toolbarGroupStart {
+  overflow: hidden;
+  min-width: 2.75rem;
+}
+
 .toolbarGroupCenter {
+  flex: none;
   justify-content: center;
 }
 
 .toolbarGroupEnd {
   justify-content: flex-end;
+  min-width: max-content;
 }
 
 .toolbarButton {
   width: auto;
-  min-width: 4.5rem;
-  padding: 0.375rem 0.5rem;
+  min-width: 4rem;
+  padding: 0.25rem 0.5rem;
   border-radius: 0.5rem;
 
   font-size: 0.75rem;
   font-weight: var(--font-weight-normal);
 
   :global(.icon) {
-    font-size: 1.5rem;
+    font-size: 1.25rem;
   }
 }
 
@@ -401,12 +398,12 @@
 // Over the icon of a button that waits for the connection
 .toolbarSpinner {
   position: absolute;
-  inset-block-start: 0.375rem;
+  inset-block-start: 0.25rem;
   inset-inline-start: 50%;
   transform: translateX(-50%);
 
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.25rem;
+  height: 1.25rem;
 }
 
 // One's hand is raised and the admins have been asked to let one speak
@@ -494,6 +491,51 @@
   padding-inline: 1.25rem;
   border-radius: 0.5rem;
   font-size: 0.875rem;
+}
+
+@container (max-width: 70rem) {
+  .toolbarButton {
+    min-width: 2.5rem;
+
+    :global(.with-icon-top) {
+      flex-direction: row;
+      align-items: center;
+    }
+
+    :global(.icon) {
+      margin-bottom: 0;
+    }
+  }
+
+  .toolbarLabel {
+    display: none;
+  }
+
+  // Beside the icon, which it would cover without the label
+  .toolbarBadge {
+    position: static;
+    margin-inline-start: 0.125rem;
+  }
+}
+
+@container (max-width: 51rem) {
+  .toolbarButton {
+    min-width: 2rem;
+    padding-inline: 0.25rem;
+  }
+
+  // The video options have it too
+  .toolbarUnpinAll {
+    display: none;
+  }
+
+  .toolbarBadge:not(.toolbarBadgeUnread) {
+    display: none;
+  }
+
+  .toolbar .leaveButton {
+    padding-inline: 0.75rem;
+  }
 }
 
 .actionButton {

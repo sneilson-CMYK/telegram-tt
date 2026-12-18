@@ -103,6 +103,7 @@
 
   display: flex;
   flex-wrap: wrap;
+  gap: 0.25rem;
   justify-content: flex-end;
 
   // The buttons stay inside their tile: a narrow one would let them cover the tile beside it
@@ -115,10 +116,6 @@
   .wrapper:hover & {
     opacity: 1;
   }
-}
-
-.button {
-  color: #FFFFFF !important;
 }
 
 // The name sits in a small chip in the corner, with the microphone state in front of it

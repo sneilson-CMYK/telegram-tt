@@ -41,7 +41,7 @@ import { isUserId } from '../../../util/entities/ids';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { getOrderedIds, getPinnedChatsCount } from '../../../util/folderManager';
 import {
-  buildCollectionByKey, omit, unique,
+  buildCollectionByKey, omit, split, unique,
 } from '../../../util/iteratees';
 import { isLocalMessageId } from '../../../util/keys/messageKey';
 import { getTranslationFn } from '../../../util/localization';
@@ -156,6 +156,7 @@ import {
 
 const TOP_CHAT_MESSAGES_PRELOAD_INTERVAL = 100;
 const INFINITE_LOOP_MARKER = 100;
+const CHAT_CALL_FLAGS_LIMIT = 100;
 
 const CHATLIST_LIMIT_ERROR_LIST = new Set([
   'FILTERS_TOO_MUCH',
@@ -4398,11 +4399,19 @@ export async function ensureIsSuperGroup<T extends GlobalState>(
 }
 
 addActionHandler('loadChatCallFlags', async (global, actions, payload): Promise<void> => {
-  const chats = payload.chatIds.map((id) => selectChat(global, id))
+  // A community has no video chat of its own, only its chats do
+  const chatIds = payload.chatIds.flatMap((id) => {
+    const chat = selectChat(global, id);
+    if (!chat || !isChatCommunity(chat)) return id;
+
+    return selectChatFullInfo(global, id)?.linkedPeers?.map(({ peerId }) => peerId) || [];
+  });
+  const chats = unique(chatIds).map((id) => selectChat(global, id))
     .filter(Boolean)
     .filter((chat) => !chat.isRestricted && !chat.isNotJoined);
-  if (!chats.length) return;
 
   // The received chat records update the chats on their own, as any received record does
-  await callApi('fetchChatCallFlags', { chats });
+  await Promise.all(split(chats, CHAT_CALL_FLAGS_LIMIT).map((chunk) => (
+    callApi('fetchChatCallFlags', { chats: chunk })
+  )));
 });

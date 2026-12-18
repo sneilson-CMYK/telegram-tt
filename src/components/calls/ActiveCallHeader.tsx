@@ -9,13 +9,11 @@ import buildClassName from '../../util/buildClassName';
 import { getIsCallPoppedOut } from './group/helpers/callPopOut';
 
 import useDerivedState from '../../hooks/useDerivedState';
-import useFlag from '../../hooks/useFlag';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useGroupCallMicrophone from './group/hooks/useGroupCallMicrophone';
 
 import Icon from '../common/icons/Icon';
-import ConfirmDialog from '../ui/ConfirmDialog';
 
 import './ActiveCallHeader.scss';
 
@@ -45,7 +43,6 @@ const ActiveCallHeader = ({
   const lang = useLang();
   // While the call is in its own window, this bar stands in for it in the main window
   const isPoppedOut = useDerivedState(getIsCallPoppedOut);
-  const [isLeaveConfirmOpen, openLeaveConfirm, closeLeaveConfirm] = useFlag();
 
   const {
     shouldRaiseHand, isRequestingToSpeak, handleMouseDown, handleMouseUp,
@@ -77,11 +74,6 @@ const ActiveCallHeader = ({
 
   const handleLeaveClick = useLastCallback((e: React.MouseEvent) => {
     e.stopPropagation();
-    openLeaveConfirm();
-  });
-
-  const handleLeave = useLastCallback(() => {
-    closeLeaveConfirm();
     playGroupCallSound({ sound: 'leave' });
     leaveGroupCall();
   });
@@ -140,17 +132,6 @@ const ActiveCallHeader = ({
           </div>
         )}
       </div>
-      {groupCall && (
-        <ConfirmDialog
-          isOpen={isLeaveConfirmOpen}
-          title={lang('VoipGroupLeaveAlertTitle')}
-          text={lang('VoipGroupLeaveAlertText')}
-          confirmLabel={lang('VoipGroupLeave')}
-          confirmIsDestructive
-          confirmHandler={handleLeave}
-          onClose={closeLeaveConfirm}
-        />
-      )}
     </>
   );
 };

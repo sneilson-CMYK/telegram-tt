@@ -1,5 +1,4 @@
 import type { GalleryAutoScrollMode } from '../hooks/useGalleryAutoScroll';
-import type { VideoSplit } from '../hooks/useGroupCallVideoLayout';
 
 // How the call window was last arranged. Kept in this browser only, so that the next call opens the same way.
 const STORAGE_KEY = 'tt-group-call-layout';
@@ -21,14 +20,16 @@ export type CallLayoutPrefs = {
   galleryPlace?: CallPanelPlace;
   isParticipantsWindowOpen?: boolean;
   isChatWindowOpen?: boolean;
+  // Whether the side panel was left open. Closed, it leaves its width to the videos.
+  isSidebarOpen?: boolean;
   rects?: Record<string, CallWindowRect>;
   // The call window fills the app window, with the videos, the toolbar and the panels. Unset means expanded.
   isExpanded?: boolean;
   // The size of the call's own always-on-top window when it was last closed
   popOutSize?: { width: number; height: number };
   isSpeakerView?: boolean;
-  // Where the gallery sits beside the pinned videos and how much of the room it takes, once the divider was moved
-  videoSplit?: VideoSplit;
+  // The height of the gallery below the pinned videos, once the divider was moved
+  galleryHeight?: number;
   tileSize?: CallTileSize;
   autoScroll?: GalleryAutoScrollMode;
   isDataSaver?: boolean;
@@ -45,6 +46,8 @@ export type CallLayoutPrefs = {
   speakerId?: string;
   // Unset means on, as the browser does by default
   isNoiseSuppressionOff?: boolean;
+  // Whether a participant's camera is pinned when they send a message. Turned on unless saved off.
+  shouldPinChatCameras?: boolean;
 };
 
 let prefs: CallLayoutPrefs | undefined;
