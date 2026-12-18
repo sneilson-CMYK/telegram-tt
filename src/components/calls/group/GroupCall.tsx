@@ -630,9 +630,11 @@ const GroupCall = ({
   // off) stays wanted, takes no room meanwhile and comes back to the stage with its tile. Kept for a reload or a rejoin
   // of the same call.
   const [pinnedVideos, setPinnedVideos] = useState<VideoParticipant[]>(() => loadCallPins(groupCallId));
+  // Cameras pinned for a message, with when their conversation was last active. They are not kept.
+  const [chatPinTimes, setChatPinTimes] = useState<Record<string, number>>({});
   useEffect(() => {
-    saveCallPins(groupCallId, pinnedVideos);
-  }, [groupCallId, pinnedVideos]);
+    saveCallPins(groupCallId, pinnedVideos.filter(({ id, type }) => type !== 'video' || !chatPinTimes[id]));
+  }, [groupCallId, pinnedVideos, chatPinTimes]);
   const presentPinnedVideos = useMemo(() => {
     return pinnedVideos.filter((pinned) => videoParticipants.some((video) => isSameVideo(pinned, video)));
   }, [pinnedVideos, videoParticipants]);
@@ -875,8 +877,6 @@ const GroupCall = ({
   const [toastPeerId, setToastPeerId] = useState<string | undefined>();
   const prevChatUnreadCountsRef = useRef(chatUnreadCounts);
   const shownChatPeerId = isChatPanelShown ? chatPeerId : undefined;
-  // Cameras pinned for a message, with when their conversation was last active
-  const [chatPinTimes, setChatPinTimes] = useState<Record<string, number>>({});
   const checkNewDirectMessages = useLastCallback(() => {
     const prevCounts = prevChatUnreadCountsRef.current;
     prevChatUnreadCountsRef.current = chatUnreadCounts;
@@ -1280,10 +1280,11 @@ const GroupCall = ({
     );
   }
 
-  function renderStalledCameras() {
+  function renderStalledCameras(isInToolbar?: boolean) {
     return (
       <GroupCallStalledCameras
         participantIds={stalledCameraIds}
+        isMenuAbove={isInToolbar}
         onSelectParticipant={handleOpenStalledParticipant}
       />
     );
@@ -1392,7 +1393,7 @@ const GroupCall = ({
               )}
               {/* Shown in the side panel's header while that is in sight */}
               {!isSidePanelShown && stalledCamerasCount > 0 && (
-                <div className={styles.headerStalledCameras}>{renderStalledCameras()}</div>
+                <div className={styles.headerStalledCameras}>{renderStalledCameras(true)}</div>
               )}
             </div>
             <div className={buildClassName(styles.toolbarGroup, styles.toolbarGroupCenter)}>
