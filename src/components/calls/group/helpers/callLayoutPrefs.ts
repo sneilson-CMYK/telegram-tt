@@ -16,10 +16,8 @@ export type CallTileSize = 'small' | 'medium' | 'large';
 
 export type CallLayoutPrefs = {
   participantsPlace?: CallPanelPlace;
-  chatPlace?: CallPanelPlace;
   galleryPlace?: CallPanelPlace;
   isParticipantsWindowOpen?: boolean;
-  isChatWindowOpen?: boolean;
   // Whether the side panel was left open. Closed, it leaves its width to the videos.
   isSidebarOpen?: boolean;
   rects?: Record<string, CallWindowRect>;

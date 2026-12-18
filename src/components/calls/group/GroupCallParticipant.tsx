@@ -15,10 +15,12 @@ import formatGroupCallVolume from './helpers/formatGroupCallVolume';
 
 import useContextMenuHandlers from '../../../hooks/useContextMenuHandlers';
 import useLang from '../../../hooks/useLang';
+import useLastCallback from '../../../hooks/useLastCallback';
 
 import Avatar from '../../common/Avatar';
 import FullNameTitle from '../../common/FullNameTitle';
 import Icon from '../../common/icons/Icon';
+import Badge from '../../ui/Badge';
 import ListItem from '../../ui/ListItem';
 import GroupCallParticipantMenu from './GroupCallParticipantMenu';
 import OutlinedMicrophoneIcon from './OutlinedMicrophoneIcon';
@@ -30,7 +32,10 @@ type OwnProps = {
   isCompact?: boolean;
   canPinCamera?: boolean;
   isCameraPinned?: boolean;
+  unreadCount?: number;
   onTogglePinCamera: (participantId: string) => void;
+  // Opens the chat with the participant on a click, which opens the menu otherwise
+  onOpenChat?: (participantId: string) => void;
 };
 
 type StateProps = {
@@ -42,8 +47,10 @@ const GroupCallParticipant = ({
   isCompact,
   canPinCamera,
   isCameraPinned,
+  unreadCount,
   peer,
   onTogglePinCamera,
+  onOpenChat,
 }: OwnProps & StateProps) => {
   const lang = useLang();
   const ref = useRef<HTMLDivElement>();
@@ -66,6 +73,16 @@ const GroupCallParticipant = ({
     handleContextMenuHide,
   // One's own row has a menu only when there is something in it: cancelling a raised hand, or pinning one's camera
   } = useContextMenuHandlers(ref, isSelf && !isRaiseHand && !canPinCamera);
+
+  // There is a chat with every user but oneself. The menu stays on the right mouse button.
+  const canOpenChat = Boolean(onOpenChat && participant.isUser && !isSelf);
+  const handleClick = useLastCallback((e: React.MouseEvent<HTMLElement>) => {
+    if (canOpenChat) {
+      onOpenChat!(participant.id);
+    } else {
+      handleContextMenu(e);
+    }
+  });
 
   const getTriggerElement = useCallback(() => ref.current, []);
 
@@ -164,12 +181,13 @@ const GroupCallParticipant = ({
       leftElement={<Avatar peer={peer} size={isCompact ? 'mini' : undefined} className={styles.avatar} />}
       rightElement={(
         <>
+          <Badge text={unreadCount ? lang.number(unreadCount) : undefined} className={styles.unreadBadge} />
           {indicators}
           <OutlinedMicrophoneIcon participant={participant} className={styles.icon} />
         </>
       )}
       className={buildClassName(styles.root, isCompact && styles.compact)}
-      onClick={handleContextMenu}
+      onClick={handleClick}
       onMouseDown={handleBeforeContextMenu}
       onContextMenu={handleContextMenu}
       multiline

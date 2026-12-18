@@ -140,32 +140,6 @@
   white-space: nowrap;
 }
 
-.panelTabs {
-  flex-basis: 100%;
-  background-color: var(--group-call-panel-header-border-color);
-  box-shadow: none;
-}
-
-.panelTabsIndicator {
-  background-color: var(--group-call-panel-header-border-color);
-}
-
-.panelTab {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.875rem;
-}
-
-.panelTabBadge {
-  margin-inline-start: 0.375rem;
-  padding: 0 0.375rem;
-  border-radius: 0.625rem;
-
-  font-size: 0.75rem;
-  color: #FFFFFF;
-
-  background: var(--color-primary);
-}
-
 .hidden {
   display: none;
 }

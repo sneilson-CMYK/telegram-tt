@@ -4497,7 +4497,6 @@
 "GroupCallContextPinCamera" = "Pin video";
 "GroupCallContextUnpinCamera" = "Unpin video";
 "GroupCallScreenShareStop" = "Stop Sharing";
-"GroupCallChat" = "Chat";
 "GroupCallParticipants" = "Participants";
 "GroupCallViewSpeaker" = "View: Speaker";
 "GroupCallViewGallery" = "View: Gallery";

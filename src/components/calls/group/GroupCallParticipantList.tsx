@@ -23,7 +23,11 @@ type OwnProps = {
   isLandscape: boolean;
   pinnableCameraIds: Set<string>;
   pinnedCameraIds: Set<string>;
+  // The unread messages from each participant
+  unreadCounts?: Record<string, number>;
   onTogglePinCamera: (participantId: string) => void;
+  // Opens the chat with a participant. Without it, a row opens the participant's menu.
+  onOpenChat?: (participantId: string) => void;
 };
 
 type StateProps = {
@@ -51,7 +55,9 @@ const GroupCallParticipantList = ({
   isLandscape,
   pinnableCameraIds,
   pinnedCameraIds,
+  unreadCounts,
   onTogglePinCamera,
+  onOpenChat,
 }: OwnProps & StateProps) => {
   const {
     loadMoreGroupCallParticipants,
@@ -76,8 +82,9 @@ const GroupCallParticipantList = ({
   const orderedParticipantIds = useMemo(() => {
     const idsWithMessages = new Set(idsWithMessagesKey ? idsWithMessagesKey.split(',') : []);
 
-    // Raised hands come first, the latest on top as the server ranks them, then the participants there is
-    // a conversation with
+    // Raised hands come first, the latest on top as the server ranks them, then the participants with unread messages
+    // and the ones there is a conversation with. Sorting by the presence of unread messages keeps the order while
+    // their count grows.
     return Object.values(participants || {})
       .filter((participant) => (
         (activeFilter !== 'camera' || Boolean(participant.video || participant.presentation))
@@ -86,10 +93,11 @@ const GroupCallParticipantList = ({
       ))
       .sort((a, b) => (
         Number(b.raiseHandRating || 0) - Number(a.raiseHandRating || 0)
+        || compareFields(Boolean(unreadCounts?.[a.id]), Boolean(unreadCounts?.[b.id]))
         || compareFields(idsWithMessages.has(a.id), idsWithMessages.has(b.id)) || compareParticipants(a, b)
       ))
       .map((participant) => participant.id);
-  }, [participants, idsWithMessagesKey, activeFilter, trimmedQuery, names]);
+  }, [participants, idsWithMessagesKey, unreadCounts, activeFilter, trimmedQuery, names]);
 
   const handleResetQuery = useLastCallback(() => {
     setQuery('');
@@ -122,7 +130,9 @@ const GroupCallParticipantList = ({
               isCompact={isLandscape}
               canPinCamera={pinnableCameraIds.has(participantId)}
               isCameraPinned={pinnedCameraIds.has(participantId)}
+              unreadCount={unreadCounts?.[participantId]}
               onTogglePinCamera={onTogglePinCamera}
+              onOpenChat={onOpenChat}
             />
           )
         ),

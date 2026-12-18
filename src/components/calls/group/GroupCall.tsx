@@ -21,7 +21,6 @@ import { MAIN_THREAD_ID } from '../../../api/types';
 import { IS_SCREENSHARE_SUPPORTED, setGroupCallMediaPreferences, THRESHOLD } from '../../../lib/vibecalls';
 import {
   selectChat,
-  selectChatLastMessageId,
   selectCurrentMessageList,
   selectIsMediaViewerOpen,
   selectIsRightColumnShown,
@@ -73,8 +72,7 @@ import MenuSeparator from '../../ui/MenuSeparator';
 import Modal from '../../ui/Modal';
 import Portal from '../../ui/Portal';
 import Spinner from '../../ui/Spinner';
-import TabList from '../../ui/TabList';
-import GroupCallChat from './GroupCallChat';
+import GroupCallChatConversation from './GroupCallChatConversation';
 import GroupCallChatToast from './GroupCallChatToast';
 import GroupCallDeviceOptions from './GroupCallDeviceOptions';
 import GroupCallFloatingWindow from './GroupCallFloatingWindow';
@@ -88,17 +86,14 @@ import styles from './GroupCall.module.scss';
 
 const INTERSECTION_THROTTLE = 200;
 const ASPECT_RATIO_TOLERANCE = 0.03;
-const PARTICIPANTS_TAB_INDEX = 0;
-const CHAT_TAB_INDEX = 1;
 // The speaker view keeps showing a speaker for at least this long after they stop talking
 const SPEAKER_HOLD_DURATION = 2000;
 // How large the floating windows are until they are resized
-const PARTICIPANTS_WINDOW_WIDTH = 280;
-const PARTICIPANTS_WINDOW_HEIGHT = 420;
-const CHAT_WINDOW_WIDTH = 360;
-const CHAT_WINDOW_HEIGHT = 480;
-const CHAT_WINDOW_MIN_WIDTH = 260;
-const CHAT_WINDOW_MIN_HEIGHT = 240;
+// The window of the participants, which also shows the chat with one of them
+const PARTICIPANTS_WINDOW_WIDTH = 360;
+const PARTICIPANTS_WINDOW_HEIGHT = 480;
+const PARTICIPANTS_WINDOW_MIN_WIDTH = 260;
+const PARTICIPANTS_WINDOW_MIN_HEIGHT = 240;
 const GALLERY_WINDOW_WIDTH = 520;
 const GALLERY_WINDOW_HEIGHT = 340;
 // The participants and the chat start one above the other
@@ -542,49 +537,41 @@ const GroupCall = ({
   const canPinVideo = videoParticipants.length > 1 && !isMobile;
 
   const canMagnifyVideo = isLandscapeLayout && videoParticipants.length > 1;
-  const [activePanelTab, setActivePanelTab] = useState(PARTICIPANTS_TAB_INDEX);
+  // The participant whose chat takes the place of the participants list
   const [chatPeerId, setChatPeerId] = useState<string | undefined>();
 
-  // The participants, the chat and the gallery of videos each sit in their place or float as a window of their own
+  // The participants and the gallery of videos each sit in their place or float as a window of their own
   const [participantsPlace, setParticipantsPlace] = useState<CallPanelPlace>(
     () => getCallLayoutPrefs().participantsPlace || 'docked',
   );
-  const [chatPlace, setChatPlace] = useState<CallPanelPlace>(() => getCallLayoutPrefs().chatPlace || 'docked');
   const [galleryPlace, setGalleryPlace] = useState<CallPanelPlace>(
     () => getCallLayoutPrefs().galleryPlace || 'docked',
   );
   const [isParticipantsWindowOpen, openParticipantsWindow, closeParticipantsWindow] = useFlag(
     getCallLayoutPrefs().isParticipantsWindowOpen ?? true,
   );
-  const [isChatWindowOpen, openChatWindow, closeChatWindow] = useFlag(getCallLayoutPrefs().isChatWindowOpen);
   // Every call starts with its gallery shown
   const [isGalleryShown, showGallery, hideGallery] = useFlag(true);
 
   useEffect(() => {
     updateCallLayoutPrefs({
-      participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen, isSidebarOpen,
+      participantsPlace, galleryPlace, isParticipantsWindowOpen, isSidebarOpen,
     });
-  }, [participantsPlace, chatPlace, galleryPlace, isParticipantsWindowOpen, isChatWindowOpen, isSidebarOpen]);
+  }, [participantsPlace, galleryPlace, isParticipantsWindowOpen, isSidebarOpen]);
 
   // The windows only float over the videos
   const isParticipantsFloating = isVideoLayout && participantsPlace === 'floating';
-  const isChatFloating = isVideoLayout && chatPlace === 'floating';
   const isGalleryFloating = isVideoLayout && galleryPlace === 'floating';
   // A floating window dragged out of the browser window goes on in a window of its own
   const [galleryWindow, setGalleryWindow] = useState<Window>();
   const galleryMode: VideoGalleryMode = !isGalleryShown ? 'hidden' : isGalleryFloating ? 'floating' : 'docked';
 
-  // The side panel shows what has not left it
-  const dockedTab = isParticipantsFloating
-    ? (isChatFloating ? undefined : CHAT_TAB_INDEX)
-    : (isChatFloating ? PARTICIPANTS_TAB_INDEX : activePanelTab);
-  const hasPanelTabs = isVideoLayout && !isParticipantsFloating && !isChatFloating;
-  const isSidePanelShown = isSidebarOpen && dockedTab !== undefined;
-  const isChatShown = isVideoLayout && dockedTab === CHAT_TAB_INDEX;
+  // The side panel shows the participants unless they float. The chat with one of them takes their place there.
+  const isSidePanelShown = isSidebarOpen && !isParticipantsFloating;
+  const isChatShown = isVideoLayout && !isParticipantsFloating && Boolean(chatPeerId);
   // Whether each is in sight, wherever it is
-  const isParticipantsShown = isParticipantsFloating
-    ? isParticipantsWindowOpen : (isSidePanelShown && dockedTab === PARTICIPANTS_TAB_INDEX);
-  const isChatPanelShown = isChatFloating ? isChatWindowOpen : (isSidePanelShown && dockedTab === CHAT_TAB_INDEX);
+  const isParticipantsShown = isParticipantsFloating ? isParticipantsWindowOpen : isSidePanelShown;
+  const isChatPanelShown = isVideoLayout && isParticipantsShown && Boolean(chatPeerId);
 
   // Joining the IDs keeps the list stable while participants update on every amplitude change
   const chatParticipants = Object.values(participants).filter(({ isUser, isSelf }) => isUser && !isSelf);
@@ -602,30 +589,10 @@ const GroupCall = ({
     return counts;
   }, [chatPeerIds]);
   const chatUnreadCounts = useShallowSelector(selectUnreadCounts);
-  // Whether there is a conversation with each participant
-  const selectPeersWithMessages = useCallback((global: GlobalState) => {
-    const peersWithMessages: Record<string, boolean> = {};
-    chatPeerIds.forEach((id) => {
-      peersWithMessages[id] = Boolean(selectChatLastMessageId(global, id));
-    });
-    return peersWithMessages;
-  }, [chatPeerIds]);
-  const chatPeersWithMessages = useShallowSelector(selectPeersWithMessages);
   const chatUnreadTotal = useMemo(() => {
     return Object.values(chatUnreadCounts).reduce((total, count) => total + count, 0);
   }, [chatUnreadCounts]);
 
-  const panelTabs = useMemo(() => [
-    { title: lang('GroupMembers') },
-    {
-      title: (
-        <span>
-          {lang('GroupCallChat')}
-          {Boolean(chatUnreadTotal) && <span className={styles.panelTabBadge}>{lang.number(chatUnreadTotal)}</span>}
-        </span>
-      ),
-    },
-  ], [lang, chatUnreadTotal]);
   // The videos wanted on the stage. A pinned video whose tile is gone (a camera that stalls, restarts or is turned
   // off) stays wanted, takes no room meanwhile and comes back to the stage with its tile. Kept for a reload or a rejoin
   // of the same call.
@@ -813,43 +780,28 @@ const GroupCall = ({
 
   const handleOpenChat = useLastCallback((peerId: string) => {
     setChatPeerId(peerId);
-    if (isChatFloating) {
-      openChatWindow();
-      return;
+    if (isParticipantsFloating) {
+      openParticipantsWindow();
+    } else {
+      openSidebar();
     }
-
-    setActivePanelTab(CHAT_TAB_INDEX);
-    openSidebar();
   });
 
-  // A toolbar button opens the side panel on its tab, and closes the panel when that tab is already shown
-  const togglePanelTab = useLastCallback((tabIndex: number) => {
-    if (isSidebarOpen && dockedTab === tabIndex) {
-      closeSidebar();
-      return;
-    }
-
-    setActivePanelTab(tabIndex);
-    openSidebar();
+  const handleCloseChat = useLastCallback(() => {
+    setChatPeerId(undefined);
   });
 
   const handleToggleParticipantsPanel = useLastCallback(() => {
-    if (!isParticipantsFloating) {
-      togglePanelTab(PARTICIPANTS_TAB_INDEX);
-    } else if (isParticipantsWindowOpen) {
-      closeParticipantsWindow();
+    if (isParticipantsFloating) {
+      if (isParticipantsWindowOpen) {
+        closeParticipantsWindow();
+      } else {
+        openParticipantsWindow();
+      }
+    } else if (isSidebarOpen) {
+      closeSidebar();
     } else {
-      openParticipantsWindow();
-    }
-  });
-
-  const handleToggleChatPanel = useLastCallback(() => {
-    if (!isChatFloating) {
-      togglePanelTab(CHAT_TAB_INDEX);
-    } else if (isChatWindowOpen) {
-      closeChatWindow();
-    } else {
-      openChatWindow();
+      openSidebar();
     }
   });
 
@@ -1031,24 +983,12 @@ const GroupCall = ({
 
   // Takes what the side panel shows out of it, into a window of its own
   const handlePopOutPanel = useLastCallback(() => {
-    if (dockedTab === CHAT_TAB_INDEX) {
-      setChatPlace('floating');
-      openChatWindow();
-    } else {
-      setParticipantsPlace('floating');
-      openParticipantsWindow();
-    }
+    setParticipantsPlace('floating');
+    openParticipantsWindow();
   });
 
   const handleDockParticipants = useLastCallback(() => {
     setParticipantsPlace('docked');
-    setActivePanelTab(PARTICIPANTS_TAB_INDEX);
-    openSidebar();
-  });
-
-  const handleDockChat = useLastCallback(() => {
-    setChatPlace('docked');
-    setActivePanelTab(CHAT_TAB_INDEX);
     openSidebar();
   });
 
@@ -1178,17 +1118,29 @@ const GroupCall = ({
 
   function renderChat() {
     return (
-      <GroupCallChat
-        peerIds={chatPeerIds}
-        cameraPeerIds={chatCameraPeerIds}
-        unreadCounts={chatUnreadCounts}
-        peersWithMessages={chatPeersWithMessages}
-        pinnableCameraIds={pinnableCameraIds}
-        pinnedCameraIds={pinnedCameraIds}
-        selectedPeerId={chatPeerId}
-        onSelectPeer={setChatPeerId}
+      <GroupCallChatConversation
+        key={chatPeerId}
+        peerId={chatPeerId!}
+        canPinCamera={pinnableCameraIds.has(chatPeerId!)}
+        isCameraPinned={pinnedCameraIds.has(chatPeerId!)}
+        onBack={handleCloseChat}
         onStepAside={handleStepAside}
         onTogglePinCamera={handleTogglePinnedCamera}
+      />
+    );
+  }
+
+  function renderParticipantList(listPanelOffset: number) {
+    return (
+      <GroupCallParticipantList
+        panelOffset={listPanelOffset}
+        isLandscape={isVideoLayout}
+        pinnableCameraIds={pinnableCameraIds}
+        pinnedCameraIds={pinnedCameraIds}
+        unreadCounts={chatUnreadCounts}
+        onTogglePinCamera={handleTogglePinnedCamera}
+        // The chats are part of the call window with videos
+        onOpenChat={isVideoLayout ? handleOpenChat : undefined}
       />
     );
   }
@@ -1414,17 +1366,11 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: 'group',
                 label: lang('GroupCallParticipants'),
-                badge: lang.number(shownParticipantsCount),
+                // Counts the unread messages while there are any
+                badge: lang.number(chatUnreadTotal || shownParticipantsCount),
+                badgeClassName: chatUnreadTotal ? styles.toolbarBadgeUnread : undefined,
                 className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
                 onClick: handleToggleParticipantsPanel,
-              })}
-              {renderToolbarButton({
-                iconName: 'message',
-                label: lang('GroupCallChat'),
-                badge: chatUnreadTotal ? lang.number(chatUnreadTotal) : undefined,
-                badgeClassName: styles.toolbarBadgeUnread,
-                className: isChatPanelShown ? styles.toolbarButtonActive : undefined,
-                onClick: handleToggleChatPanel,
               })}
               {renderToolbarButton({
                 iconName: isGalleryShown ? 'eye' : 'eye-crossed',
@@ -1606,8 +1552,7 @@ const GroupCall = ({
 
             <div className={styles.panelHeaderText}>
               <h3 className={styles.title}>
-                {!isVideoLayout ? groupCallTitle : hasPanelTabs || !isChatShown
-                  ? membersString : lang('GroupCallChat')}
+                {isVideoLayout ? membersString : groupCallTitle}
               </h3>
               {!isVideoLayout && (
                 <span className={styles.subtitle}>
@@ -1645,17 +1590,6 @@ const GroupCall = ({
               />
             )}
 
-            {hasPanelTabs && (
-              <TabList
-                tabs={panelTabs}
-                activeTab={activePanelTab}
-                className={styles.panelTabs}
-                tabClassName={styles.panelTab}
-                indicatorClassName={styles.panelTabsIndicator}
-                stretched
-                onSwitchTab={setActivePanelTab}
-              />
-            )}
           </div>
 
           {isChatShown && renderChat()}
@@ -1675,15 +1609,7 @@ const GroupCall = ({
             >
               {renderVideos(checkIsPanelVideo)}
             </div>
-            {!isParticipantsFloating && (
-              <GroupCallParticipantList
-                panelOffset={panelOffset}
-                isLandscape={isVideoLayout}
-                pinnableCameraIds={pinnableCameraIds}
-                pinnedCameraIds={pinnedCameraIds}
-                onTogglePinCamera={handleTogglePinnedCamera}
-              />
-            )}
+            {!isParticipantsFloating && renderParticipantList(panelOffset)}
           </div>
         </div>
 
@@ -1708,6 +1634,8 @@ const GroupCall = ({
           defaultCorner="topRight"
           maxHeightShare={PANEL_WINDOW_MAX_HEIGHT_SHARE}
           getDefaultInsetRight={getSidePanelWidth}
+          minWidth={PARTICIPANTS_WINDOW_MIN_WIDTH}
+          minHeight={PARTICIPANTS_WINDOW_MIN_HEIGHT}
           headerActions={canInvite && (
             <Button
               round
@@ -1723,39 +1651,17 @@ const GroupCall = ({
           onDock={handleDockParticipants}
           onClose={closeParticipantsWindow}
         >
-          <div className={buildClassName(styles.windowBody, styles.windowBodyScrollable, 'custom-scroll')}>
-            <div className={styles.participants}>
-              <GroupCallParticipantList
-                panelOffset={0}
-                isLandscape
-                pinnableCameraIds={pinnableCameraIds}
-                pinnedCameraIds={pinnedCameraIds}
-                onTogglePinCamera={handleTogglePinnedCamera}
-              />
+          {chatPeerId ? (
+            <div className={styles.windowBody}>
+              {renderChat()}
             </div>
-          </div>
-        </GroupCallFloatingWindow>
-      )}
-
-      {isChatFloating && isChatWindowOpen && (
-        <GroupCallFloatingWindow
-          id="chat"
-          title={lang('GroupCallChat')}
-          isFloating
-          defaultWidth={CHAT_WINDOW_WIDTH}
-          defaultHeight={CHAT_WINDOW_HEIGHT}
-          defaultCorner="bottomRight"
-          maxHeightShare={PANEL_WINDOW_MAX_HEIGHT_SHARE}
-          getDefaultInsetRight={getSidePanelWidth}
-          minWidth={CHAT_WINDOW_MIN_WIDTH}
-          minHeight={CHAT_WINDOW_MIN_HEIGHT}
-          ownWindowClassName={rootClassName}
-          onDock={handleDockChat}
-          onClose={closeChatWindow}
-        >
-          <div className={styles.windowBody}>
-            {renderChat()}
-          </div>
+          ) : (
+            <div className={buildClassName(styles.windowBody, styles.windowBodyScrollable, 'custom-scroll')}>
+              <div className={styles.participants}>
+                {renderParticipantList(0)}
+              </div>
+            </div>
+          )}
         </GroupCallFloatingWindow>
       )}
 

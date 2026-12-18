@@ -110,6 +110,17 @@
   color: #57bc6c;
 }
 
+// The unread messages from the participant, before everything else at the right
+.unreadBadge {
+  flex-shrink: 0;
+  margin-left: auto;
+
+  & + .indicators,
+  & + .icon {
+    margin-left: 0.25rem;
+  }
+}
+
 .compactVolume {
   display: flex;
   gap: 0.125rem;

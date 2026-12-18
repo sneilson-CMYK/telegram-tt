@@ -3354,7 +3354,6 @@ export interface LangPair {
   'GroupCallContextPinCamera': undefined;
   'GroupCallContextUnpinCamera': undefined;
   'GroupCallScreenShareStop': undefined;
-  'GroupCallChat': undefined;
   'GroupCallParticipants': undefined;
   'GroupCallViewSpeaker': undefined;
   'GroupCallViewGallery': undefined;
