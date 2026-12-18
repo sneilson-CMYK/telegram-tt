@@ -30,6 +30,8 @@ import { fetchChatByUsername, loadFullChat } from '../api/chats';
 // eslint-disable-next-line @stylistic/max-len
 const silentSound = 'data:audio/mpeg;base64,SUQzBAAAAAABEVRYWFgAAAAtAAADY29tbWVudABCaWdTb3VuZEJhbmsuY29tIC8gTGFTb25vdGhlcXVlLm9yZwBURU5DAAAAHQAAA1N3aXRjaCBQbHVzIMKpIE5DSCBTb2Z0d2FyZQBUSVQyAAAABgAAAzIyMzUAVFNTRQAAAA8AAANMYXZmNTcuODMuMTAwAAAAAAAAAAAAAAD/80DEAAAAA0gAAAAATEFNRTMuMTAwVVVVVVVVVVVVVUxBTUUzLjEwMFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQsRbAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/zQMSkAAADSAAAAABVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV';
 
+const MEDIA_PERMISSION_ERRORS = new Set(['NotAllowedError', 'SecurityError']);
+
 let audioElement: HTMLAudioElement | undefined;
 let audioContext: AudioContext | undefined;
 let sounds: Record<CallSound, HTMLAudioElement>;
@@ -431,68 +433,50 @@ export function removeGroupCallAudioElement() {
   audioElement = undefined;
 }
 
-// This method is used instead of a navigator.permissions.query to determine permission to use a microphone,
-// because Firefox does not have support for 'microphone' and 'camera' permissions
-// https://github.com/mozilla/standards-positions/issues/19#issuecomment-370158947
-export function checkNavigatorUserMediaPermissions<T extends GlobalState>(
+// Tells when the page is not allowed to use the camera or the microphone. A device that is missing, or busy in
+// another app, is not a missing permission, so it gives no warning here.
+export async function checkNavigatorUserMediaPermissions<T extends GlobalState>(
   global: T,
   actions: RequiredGlobalActions, isVideo?: boolean,
   ...[tabId = getCurrentTabId()]: TabArgs<T>
 ) {
-  if (isVideo) {
-    navigator.mediaDevices.getUserMedia({ video: true })
-      .then((stream) => {
-        if (stream.getVideoTracks().length === 0) {
-          actions.showNotification({
-            message: {
-              key: 'CallCameraAccessNeeded',
-              options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
-            },
-            tabId,
-          });
-        } else {
-          stream.getTracks().forEach((track) => track.stop());
-          checkMicrophonePermission(global, actions, tabId);
-        }
-      })
-      .catch(() => {
-        actions.showNotification({
-          message: {
-            key: 'CallCameraAccessNeeded',
-            options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
-          },
-          tabId,
-        });
-      });
-  } else {
-    checkMicrophonePermission(global, actions, tabId);
+  if (isVideo && !(await checkHasMediaPermission('video'))) {
+    showMediaAccessNeeded(actions, 'CallCameraAccessNeeded', tabId);
+    return;
+  }
+
+  if (!(await checkHasMediaPermission('audio'))) {
+    showMediaAccessNeeded(actions, 'CallMicrophoneAccessNeeded', tabId);
   }
 }
 
-function checkMicrophonePermission<T extends GlobalState>(
-  global: T, actions: RequiredGlobalActions, ...[tabId = getCurrentTabId()]: TabArgs<T>
+async function checkHasMediaPermission(kind: 'video' | 'audio') {
+  try {
+    const { state } = await navigator.permissions.query({ name: kind === 'video' ? 'camera' : 'microphone' });
+    if (state !== 'prompt') return state === 'granted';
+  } catch {
+    // Firefox cannot tell about these permissions, so the device is tried
+    // https://github.com/mozilla/standards-positions/issues/19#issuecomment-370158947
+  }
+
+  // Asks for the permission that was never answered
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ [kind]: true });
+    stream.getTracks().forEach((track) => track.stop());
+    return true;
+  } catch (err) {
+    return !(err instanceof DOMException && MEDIA_PERMISSION_ERRORS.has(err.name));
+  }
+}
+
+function showMediaAccessNeeded(
+  actions: RequiredGlobalActions, key: 'CallCameraAccessNeeded' | 'CallMicrophoneAccessNeeded', tabId: number,
 ) {
-  navigator.mediaDevices.getUserMedia({ audio: true })
-    .then((stream) => {
-      if (stream.getAudioTracks().length === 0) {
-        actions.showNotification({
-          message: {
-            key: 'CallMicrophoneAccessNeeded',
-            options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
-          },
-          tabId,
-        });
-      } else {
-        stream.getTracks().forEach((track) => track.stop());
-      }
-    })
-    .catch(() => {
-      actions.showNotification({
-        message: {
-          key: 'CallMicrophoneAccessNeeded',
-          options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
-        },
-        tabId,
-      });
-    });
+  actions.showNotification({
+    message: {
+      key,
+      options: { withNodes: true, withMarkdown: true, renderTextFilters: ['br', 'links'] },
+    },
+    tabId,
+  });
 }
