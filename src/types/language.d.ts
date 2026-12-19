@@ -1208,6 +1208,8 @@ export interface LangPair {
   'AriaBackToChatList': undefined;
   'NoContactsFound': undefined;
   'ContactListEmpty': undefined;
+  'ContactListOnlineOnly': undefined;
+  'ContactListNoneOnline': undefined;
   'AriaNewChannelContinue': undefined;
   'AriaNewGroupContinue': undefined;
   'NewChatTitleEmptyError': undefined;

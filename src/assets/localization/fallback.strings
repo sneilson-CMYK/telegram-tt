@@ -1501,6 +1501,8 @@
 "AriaBackToChatList" = "Return to chat list";
 "NoContactsFound" = "No contacts found";
 "ContactListEmpty" = "Contact list empty";
+"ContactListOnlineOnly" = "Online only";
+"ContactListNoneOnline" = "No contacts are online";
 "AriaNewChannelContinue" = "Continue to Channel Info";
 "AriaNewGroupContinue" = "Continue to Group Info";
 "NewChatTitleEmptyError" = "Chat title can't be empty";
