@@ -38,6 +38,8 @@ const UNSTARTED_VIDEO_TIMEOUT = 8000;
 // A camera that starts to bring data stays requested on its own for this long, so that the UI takes the request
 // over without a gap
 const VIDEO_HANDOVER_DURATION = 3000;
+// What asking for a device that is not there fails with
+const MISSING_DEVICE_ERRORS = new Set(['OverconstrainedError', 'NotFoundError']);
 // How long one's own camera is given to bring its first picture
 const CAMERA_START_TIMEOUT = 5000;
 // The stalled cameras are reported again this often, which gets the info about their owners refreshed
@@ -567,21 +569,32 @@ async function getUserStream(streamType: StreamType, facing: VideoFacingModeEnum
     });
   }
 
-  // A picked device is only preferred: when it is gone, the browser takes another one instead of failing
+  // A picked device is asked for as `exact`: as `ideal`, Chromium takes the system's default device instead.
+  // When the picked device is gone, the default one is taken.
   const { microphoneId, cameraId, isNoiseSuppressionOff } = mediaPreferences;
-  const media = await navigator.mediaDevices.getUserMedia({
+  const deviceId = streamType === 'audio' ? microphoneId : (facing === 'user' ? cameraId : undefined);
+  const buildConstraints = (pickedId?: string): MediaStreamConstraints => ({
     audio: streamType === 'audio' ? {
       // @ts-ignore
       ...(IS_ECHO_CANCELLATION_SUPPORTED && { echoCancellation: true }),
       ...(IS_NOISE_SUPPRESSION_SUPPORTED && { noiseSuppression: !isNoiseSuppressionOff }),
-      ...(microphoneId && { deviceId: { ideal: microphoneId } }),
+      deviceId: pickedId ? { exact: pickedId } : undefined,
     } : false,
-    video: streamType === 'video' ? (cameraId && facing === 'user' ? {
-      deviceId: { ideal: cameraId },
+    video: streamType === 'video' ? (pickedId ? {
+      deviceId: { exact: pickedId },
     } : {
       facingMode: facing,
     }) : false,
   });
+
+  let media: MediaStream;
+  try {
+    media = await navigator.mediaDevices.getUserMedia(buildConstraints(deviceId));
+  } catch (err) {
+    if (!deviceId || !(err instanceof DOMException) || !MISSING_DEVICE_ERRORS.has(err.name)) throw err;
+
+    media = await navigator.mediaDevices.getUserMedia(buildConstraints());
+  }
 
   if (state && streamType === 'audio') {
     state.audioStream = media;

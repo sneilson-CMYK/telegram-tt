@@ -75,8 +75,10 @@ const SettingsCalls = ({ isActive, onReset }: OwnProps) => {
   }, [updateDevices]);
 
   // The browser names the devices of a kind only once the page may use that kind
-  const hasNames = devices.some(({ deviceId }) => deviceId);
+  const hasNames = devices.some(({ kind, deviceId }) => kind === 'videoinput' && deviceId);
+  const [isRequestingAccess, markRequestingAccess, unmarkRequestingAccess] = useFlag();
   const handleAllowAccess = useLastCallback(async () => {
+    markRequestingAccess();
     for (const constraints of [{ audio: true }, { video: true }]) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -84,8 +86,9 @@ const SettingsCalls = ({ isActive, onReset }: OwnProps) => {
       } catch {
         // A device that does not start still leaves the permission that was given
       }
+      updateDevices();
     }
-    updateDevices();
+    unmarkRequestingAccess();
   });
 
   // Leaving the screen lets the camera go
@@ -194,7 +197,9 @@ const SettingsCalls = ({ isActive, onReset }: OwnProps) => {
       {!hasNames && (
         <Island>
           <IslandDescription>{lang('SettingsCallsAccessHint')}</IslandDescription>
-          <Button className={styles.button} onClick={handleAllowAccess}>{lang('SettingsCallsAllowAccess')}</Button>
+          <Button className={styles.button} isLoading={isRequestingAccess} onClick={handleAllowAccess}>
+            {lang('SettingsCallsAllowAccess')}
+          </Button>
         </Island>
       )}
 
