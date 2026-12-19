@@ -24,7 +24,7 @@ import { updateTabState } from '../../reducers/tabs';
 import { selectPeer } from '../../selectors';
 import { selectActiveGroupCall, selectGroupCallParticipant, selectPhoneCallUser } from '../../selectors/calls';
 import {
-  handleConferenceChainBlocks, handleConferenceMessage, scheduleConferenceRemovalCheck,
+  handleConferenceChainBlocks, handleConferenceMessage, scheduleConferenceRemovalCheck, UNCREATED_CONFERENCE_CALL_ID,
 } from '../api/calls.async';
 
 let phoneCallSignalingDataPromise = Promise.resolve();
@@ -72,7 +72,7 @@ function resetGroupCallNegotiation() {
 
 // In a big call participants change faster than a negotiation takes. The changes that arrive while one is running
 // are applied together by the next one, so the queue never grows.
-function queueGroupCallParticipants(participants: GroupCallParticipant[]) {
+function queueGroupCallParticipants(groupCallId: string, participants: GroupCallParticipant[]) {
   if (pendingGroupCallParticipants) {
     pendingGroupCallParticipants.push(...participants);
     return;
@@ -85,7 +85,7 @@ function queueGroupCallParticipants(participants: GroupCallParticipant[]) {
 
     // Only the latest state of each participant matters
     const latestById = new Map(pending.map((participant) => [participant.id, participant]));
-    return handleUpdateGroupCallParticipants(Array.from(latestById.values()));
+    return handleUpdateGroupCallParticipants(groupCallId, Array.from(latestById.values()));
   });
 }
 
@@ -184,7 +184,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
     case 'updateGroupCallParticipants': {
       const { groupCallId, participants } = update;
       if (activeGroupCallId === groupCallId) {
-        queueGroupCallParticipants(participants);
+        queueGroupCallParticipants(groupCallId, participants);
         scheduleConferenceRemovalCheck();
       }
       break;
@@ -206,12 +206,17 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         break;
       }
       enqueueGroupCallNegotiation(async () => {
-        await handleUpdateGroupCallConnection(update.data, update.presentation);
+        // The update does not tell its call. It is for the active one, or for a conference call that is being created
+        // and becomes the active one as it is.
+        global = getGlobal();
+        await handleUpdateGroupCallConnection(
+          global.groupCalls.activeGroupCallId ?? UNCREATED_CONFERENCE_CALL_ID, update.data, update.presentation,
+        );
 
         global = getGlobal();
         const groupCall = selectActiveGroupCall(global);
         if (groupCall?.participants && Object.keys(groupCall.participants).length > 0) {
-          await handleUpdateGroupCallParticipants(Object.values(groupCall.participants));
+          await handleUpdateGroupCallParticipants(groupCall.id, Object.values(groupCall.participants));
         }
       });
       break;

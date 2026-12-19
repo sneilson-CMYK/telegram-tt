@@ -9,6 +9,7 @@ import type { ActionReturnType } from '../../types';
 
 import { DEBUG_CALLS, GROUP_CALL_VOLUME_MULTIPLIER } from '../../../config';
 import {
+  changeGroupCallId,
   isStreamEnabled,
   joinGroupCall,
   leaveGroupCall,
@@ -63,6 +64,8 @@ const CONFERENCE_FORBIDDEN_ERRORS = new Set(['GROUPCALL_FORBIDDEN', 'GROUPCALL_I
 const USER_ALREADY_PARTICIPANT_ERROR = 'USER_ALREADY_PARTICIPANT';
 // An invitation that the server neither took nor refused with an error
 const INVITE_FAILED_ERROR = 'INVITE_FAILED';
+// The joined conference call goes by this ID while it is being created, until the server gives it its own
+export const UNCREATED_CONFERENCE_CALL_ID = 'uncreatedConferenceCall';
 
 // One's own messages in a call's chat count down from here until the server gives them their IDs
 let lastLocalMessageId = 0;
@@ -139,7 +142,7 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   actions.toggleGroupCallPanel({ force: undefined, tabId });
 
   if (!isFromLibrary) {
-    leaveGroupCall();
+    leaveGroupCall(groupCall.id);
   }
 
   actions.afterHangUp();
@@ -172,18 +175,18 @@ addActionHandler('toggleGroupCallVideo', async (global, actions): Promise<void> 
     return;
   }
 
-  const wasEnabled = isStreamEnabled('video');
-  await toggleStream('video');
+  const wasEnabled = isStreamEnabled(groupCall.id, 'video');
+  await toggleStream(groupCall.id, 'video');
 
   // The camera is missing, busy in another app, or brings no picture
-  if (!wasEnabled && !isStreamEnabled('video')) {
+  if (!wasEnabled && !isStreamEnabled(groupCall.id, 'video')) {
     actions.showNotification({ message: { key: 'GroupCallCameraFailed' }, tabId: getCurrentTabId() });
     return;
   }
 
   await callApi('editGroupCallParticipant', {
     call: groupCall,
-    videoStopped: !isStreamEnabled('video'),
+    videoStopped: !isStreamEnabled(groupCall.id, 'video'),
     participant: user,
   });
 });
@@ -212,7 +215,7 @@ addActionHandler('setGroupCallParticipantVolume', (global, actions, payload): Ac
     return;
   }
 
-  setVolume(participantId, Math.floor(volume / GROUP_CALL_VOLUME_MULTIPLIER) / 100);
+  setVolume(groupCall.id, participantId, Math.floor(volume / GROUP_CALL_VOLUME_MULTIPLIER) / 100);
 
   void callApi('editGroupCallParticipant', {
     call: groupCall,
@@ -229,12 +232,12 @@ addActionHandler('toggleGroupCallMute', async (global, actions, payload): Promis
     return;
   }
 
-  const muted = value === undefined ? isStreamEnabled('audio', user.id) : value;
+  const muted = value === undefined ? isStreamEnabled(groupCall.id, 'audio', user.id) : value;
 
   if (!participantId) {
-    await toggleStream('audio');
+    await toggleStream(groupCall.id, 'audio');
   } else {
-    setVolume(participantId, muted ? 0 : 1);
+    setVolume(groupCall.id, participantId, muted ? 0 : 1);
   }
 
   await callApi('editGroupCallParticipant', {
@@ -276,9 +279,9 @@ addActionHandler('toggleGroupCallPresentation', async (global, actions, payload)
     return;
   }
 
-  const value = payload?.value !== undefined ? payload?.value : !isStreamEnabled('presentation');
+  const value = payload?.value !== undefined ? payload?.value : !isStreamEnabled(groupCall.id, 'presentation');
   if (value) {
-    const params = await startSharingScreen();
+    const params = await startSharingScreen(groupCall.id);
     if (!params) {
       return;
     }
@@ -288,7 +291,7 @@ addActionHandler('toggleGroupCallPresentation', async (global, actions, payload)
       params,
     });
   } else {
-    await toggleStream('presentation', false);
+    await toggleStream(groupCall.id, 'presentation', false);
     await callApi('leaveGroupCallPresentation', {
       call: groupCall,
     });
@@ -296,7 +299,7 @@ addActionHandler('toggleGroupCallPresentation', async (global, actions, payload)
 
   await callApi('editGroupCallParticipant', {
     call: groupCall,
-    presentationPaused: !isStreamEnabled('presentation'),
+    presentationPaused: !isStreamEnabled(groupCall.id, 'presentation'),
     participant: user,
   });
 });
@@ -336,7 +339,9 @@ addActionHandler('connectToActiveGroupCall', async (global, actions, payload): P
     return;
   }
 
-  const params = await joinGroupCall(localParticipantId, audioContext, audioElement, actions.apiUpdate, Boolean(e2e));
+  const params = await joinGroupCall(
+    groupCall.id, localParticipantId, audioContext, audioElement, actions.apiUpdate, Boolean(e2e),
+  );
   if (!params) {
     actions.showNotification({
       message: { key: 'VoiceChatJoinFailed' },
@@ -396,7 +401,9 @@ addActionHandler('createConferenceCall', async (global, actions, payload): Promi
   }
 
   const e2e = await import('../../../lib/tde2e/e2eCall');
-  const params = await joinGroupCall(currentUserId, audioContext, audioElement, actions.apiUpdate, true);
+  const params = await joinGroupCall(
+    UNCREATED_CONFERENCE_CALL_ID, currentUserId, audioContext, audioElement, actions.apiUpdate, true,
+  );
   if (!params) {
     actions.showNotification({ message: { key: 'ConferenceCallCreateFailed' }, tabId });
     leaveUncreatedConferenceCall(actions);
@@ -549,7 +556,7 @@ async function joinConferenceCall(
   };
   conferenceChain = chain;
   e2e.setE2eCallHandlers({
-    onAudioLevels: setGroupCallAudioLevels,
+    onAudioLevels: (levels) => setGroupCallAudioLevels(call?.id ?? UNCREATED_CONFERENCE_CALL_ID, levels),
     onChainFailure: handleBroken,
     onFailure: (error) => {
       if (call) {
@@ -591,6 +598,7 @@ async function joinConferenceCall(
 
 function activateCreatedConferenceCall(actions: RequiredGlobalActions, groupCall: ApiGroupCall, tabId: number) {
   connectedConferenceCallId = groupCall.id;
+  changeGroupCallId(UNCREATED_CONFERENCE_CALL_ID, groupCall.id);
   let global = getGlobal();
   // The connection is set up from before the call is known, so it shows as connecting until it says otherwise
   global = updateGroupCall(global, groupCall.id, {
@@ -613,7 +621,7 @@ function activateCreatedConferenceCall(actions: RequiredGlobalActions, groupCall
 function leaveUncreatedConferenceCall(actions: RequiredGlobalActions) {
   conferenceChain?.stop();
   conferenceChain = undefined;
-  leaveGroupCall();
+  leaveGroupCall(UNCREATED_CONFERENCE_CALL_ID);
   removeGroupCallAudioElement();
   actions.afterHangUp();
 }

@@ -23,6 +23,7 @@ import styles from './GroupCallMagnifiedVideo.module.scss';
 const CLOSE_DURATION = 250;
 
 type OwnProps = {
+  groupCallId: string;
   participant?: TypeGroupCallParticipant;
   type?: VideoParticipant['type'];
   // Shift and scale that put the video over the tile it flies out of, as `--origin-*` variables
@@ -31,6 +32,7 @@ type OwnProps = {
 };
 
 const GroupCallMagnifiedVideo = ({
+  groupCallId,
   participant,
   type,
   originStyle,
@@ -64,7 +66,7 @@ const GroupCallMagnifiedVideo = ({
 
   if (!shouldRender || !renderedParticipant || !renderedType) return undefined;
 
-  const streams = getUserStreams(renderedParticipant.id);
+  const streams = getUserStreams(groupCallId, renderedParticipant.id);
   const stream = renderedType === 'video' ? streams?.video : streams?.presentation;
   const shouldFlipVideo = renderedType === 'video' && renderedParticipant.isSelf;
 

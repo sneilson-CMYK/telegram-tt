@@ -821,6 +821,7 @@ const GroupCall = ({
     handleGridScroll,
     handleGridWheel,
   } = useGroupCallVideoLayout({
+    groupCallId,
     primaryContainerRef: primaryVideoContainerRef,
     gridContainerRef: gridVideoContainerRef,
     secondaryContainerRef: secondaryVideoContainerRef,
@@ -1204,6 +1205,7 @@ const GroupCall = ({
         <GroupCallParticipantVideo
           teactOrderKey={layout.orderKey}
           key={key}
+          groupCallId={groupCallId}
           layout={layout}
           canPin={canPinVideo || pinnedVideoKeys.has(key)}
           canChat={isVideoLayout && Boolean(participant.isUser) && !participant.isSelf}
@@ -1422,6 +1424,7 @@ const GroupCall = ({
               />
             )}
             <GroupCallMagnifiedVideo
+              groupCallId={groupCallId}
               participant={magnifiedVideo && participants[magnifiedVideo.id]}
               type={magnifiedVideo?.type}
               originStyle={magnifiedVideoOriginStyle}

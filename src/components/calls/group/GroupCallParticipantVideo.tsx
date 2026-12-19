@@ -36,6 +36,7 @@ const THUMBNAIL_UPDATE_INTERVAL = 500;
 const COMPACT_MAX_WIDTH = 160;
 
 type OwnProps = {
+  groupCallId: string;
   layout: VideoLayout;
   isPinned: boolean;
   canPin: boolean;
@@ -55,6 +56,7 @@ type StateProps = {
 };
 
 const GroupCallParticipantVideo = ({
+  groupCallId,
   layout,
   isPinned,
   canPin,
@@ -123,7 +125,7 @@ const GroupCallParticipantVideo = ({
 
   const [isHidden, setIsHidden] = useState(!noAnimate);
 
-  const streams = getUserStreams(user?.id || chat!.id);
+  const streams = getUserStreams(groupCallId, user?.id || chat!.id);
   const actualStream = type === 'video' ? streams?.video : streams?.presentation;
   const streamRef = useRef(actualStream);
   if (actualStream?.active && actualStream?.getVideoTracks()[0].enabled) {

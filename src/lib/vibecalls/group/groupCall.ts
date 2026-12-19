@@ -59,7 +59,13 @@ const E2E_AUDIO_LEVEL_TIMEOUT = 1000;
 
 type E2eCall = typeof import('../../tde2e/e2eCall');
 
+// The state of one joined call. Each call has its own connections, media, timers and requested videos, so that several
+// can run side by side.
 type GroupCallState = {
+  // The key of the call in `callStates`
+  callId: string;
+  // Set as the call is left. A step that was waiting on something goes no further then.
+  isLeft?: boolean;
   connection?: RTCPeerConnection;
   screenshareConnection?: RTCPeerConnection;
   dataChannel?: RTCDataChannel;
@@ -103,9 +109,29 @@ type GroupCallState = {
   lastE2eAudioLevel?: number;
   // When each participant's volume last came
   e2eAudioLevelTimes?: Record<string, number>;
+  // Requested layer height by `${userId}_${type}`; while unset, every remote video is requested at full height
+  requestedVideoHeights?: Record<string, number>;
+  serializedRequestedVideoHeights?: string;
+  // Decoded pictures of each requested remote camera by `mid`, and since when their number has not grown
+  videoActivityByMid: Map<string, { frames: number; idleSince: number }>;
+  // When each remote camera, by `mid`, has last started to show pictures
+  videoStartTimes: Map<string, number>;
+  // Started cameras that are still requested on their own, see `VIDEO_HANDOVER_DURATION`
+  handoverVideoMids: Set<string>;
+  // Requested remote cameras, by `mid`, that show no pictures
+  stalledVideoMids: Set<string>;
+  isCheckingVideoActivity?: boolean;
+  videoActivityCheckTimeout?: number;
+  serializedVideoActivity?: string;
+  lastVideoActivityReportTime: number;
 };
 
-let state: GroupCallState | undefined;
+type RequestedVideoHeights = Pick<GroupCallState, 'requestedVideoHeights' | 'serializedRequestedVideoHeights'>;
+
+// The joined calls by their IDs
+const callStates = new Map<string, GroupCallState>();
+// The video heights the UI asks for before its call is joined, which the call takes as it is joined
+const pendingVideoHeights = new Map<string, RequestedVideoHeights>();
 // The devices and the processing picked in the call's options. They outlast a call, and unset means the default.
 const mediaPreferences: {
   microphoneId?: string;
@@ -113,25 +139,10 @@ const mediaPreferences: {
   speakerId?: string;
   isNoiseSuppressionOff?: boolean;
 } = {};
-// Requested layer height by `${userId}_${type}`; while unset, every remote video is requested at full height
-let requestedVideoHeights: Record<string, number> | undefined;
-let serializedRequestedVideoHeights: string | undefined;
-// Decoded pictures of each requested remote camera by `mid`, and since when their number has not grown
-const videoActivityByMid = new Map<string, { frames: number; idleSince: number }>();
-// When each remote camera, by `mid`, has last started to show pictures
-const videoStartTimes = new Map<string, number>();
-// Started cameras that are still requested on their own, see `VIDEO_HANDOVER_DURATION`
-const handoverVideoMids = new Set<string>();
-// Requested remote cameras, by `mid`, that show no pictures
-const stalledVideoMids = new Set<string>();
-let isCheckingVideoActivity = false;
-let videoActivityCheckTimeout: number | undefined;
-let serializedVideoActivity: string | undefined;
-let lastVideoActivityReportTime = 0;
-function logGroupCall<Data extends object>(message: string, data?: Data) {
+function logGroupCall<Data extends object>(callId: string, message: string, data?: Data) {
   if (!DEBUG_CALLS) return;
 
-  logDebugMessage('debug', `[GroupCall] ${message}`, data || {});
+  logDebugMessage('debug', `[GroupCall ${callId}] ${message}`, data || {});
 }
 
 function summarizeError(error: unknown) {
@@ -319,12 +330,12 @@ function filterE2eVideoPayloadTypes(payloadTypes: PayloadType[]) {
   return [...codecs, ...retransmissions];
 }
 
-function mungePresentationOfferSdp(sdp: string) {
-  const videoPayloadTypes = state?.conference?.videoPayloadTypes;
-  const videoExtensions = state?.conference?.videoExtensions;
+function mungePresentationOfferSdp(state: GroupCallState, sdp: string) {
+  const videoPayloadTypes = state.conference?.videoPayloadTypes;
+  const videoExtensions = state.conference?.videoExtensions;
 
   if (!videoPayloadTypes?.length) {
-    logGroupCall('presentation offer munge skipped: missing protocol video params', {
+    logGroupCall(state.callId, 'presentation offer munge skipped: missing protocol video params', {
       hasVideoPayloadTypes: Boolean(videoPayloadTypes?.length),
       hasVideoExtensions: Boolean(videoExtensions?.length),
     });
@@ -381,28 +392,26 @@ export async function getDevices(streamType: StreamType, isInput = true) {
     .filter((l) => l.kind === `${streamType}${isInput ? 'input' : 'output'}`);
 }
 
-export function toggleSpeaker() {
+export function toggleSpeaker(callId: string) {
+  const state = callStates.get(callId);
   if (!state) {
     return;
   }
 
   state.isSpeakerDisabled = !state.isSpeakerDisabled;
-  state?.onUpdate?.({
+  state.onUpdate?.({
     '@type': 'updateGroupCallConnectionState',
     connectionState: 'connected',
     isSpeakerDisabled: state.isSpeakerDisabled,
   });
   if (state.participantFunctions) {
     Object.values(state.participantFunctions).forEach((l) => {
-      l.toggleMute?.(Boolean(state?.isSpeakerDisabled));
+      l.toggleMute?.(Boolean(state.isSpeakerDisabled));
     });
   }
 }
 
-function leavePresentation(isFromToggle?: boolean) {
-  if (!state) {
-    return;
-  }
+function leavePresentation(state: GroupCallState, isFromToggle?: boolean) {
   state.screenshareDataChannel?.close();
   state.screenshareConnection?.close();
 
@@ -413,7 +422,8 @@ function leavePresentation(isFromToggle?: boolean) {
   }
 }
 
-export function toggleNoiseSuppression() {
+export function toggleNoiseSuppression(callId: string) {
+  const state = callStates.get(callId);
   if (!state || !state.myId || !state.streams) {
     return;
   }
@@ -449,41 +459,48 @@ export function setGroupCallMediaPreferences(preferences: Partial<typeof mediaPr
 }
 
 // The others are heard through the call's audio context, which plays on the picked speaker
-async function applySpeakerPreference(audioContext: AudioContext, isChange?: boolean) {
+async function applySpeakerPreference(state: GroupCallState, isChange?: boolean) {
   const { speakerId } = mediaPreferences;
-  if (!CAN_CHOOSE_SPEAKER || (!speakerId && !isChange)) return;
+  if (!CAN_CHOOSE_SPEAKER || !state.audioContext || (!speakerId && !isChange)) return;
 
   try {
-    await (audioContext as AudioContextWithSink).setSinkId!(speakerId || '');
+    await (state.audioContext as AudioContextWithSink).setSinkId!(speakerId || '');
   } catch (err) {
-    logGroupCall('speaker change failed', {
+    logGroupCall(state.callId, 'speaker change failed', {
       error: summarizeError(err),
     });
   }
 }
 
+// The picked devices and processing are one's own, so they apply to every joined call
 export async function setGroupCallSpeaker(deviceId?: string) {
   mediaPreferences.speakerId = deviceId;
-  if (state?.audioContext) await applySpeakerPreference(state.audioContext, true);
+  await Promise.all(Array.from(callStates.values(), (state) => applySpeakerPreference(state, true)));
 }
 
 export function setGroupCallNoiseSuppression(isEnabled: boolean) {
   mediaPreferences.isNoiseSuppressionOff = !isEnabled;
 
-  const track = state?.audioStream?.getAudioTracks()[0];
-  if (!track || !IS_NOISE_SUPPRESSION_SUPPORTED) return;
+  callStates.forEach((state) => {
+    const track = state.audioStream?.getAudioTracks()[0];
+    if (!track || !IS_NOISE_SUPPRESSION_SUPPORTED) return;
 
-  track.applyConstraints({ ...track.getConstraints(), noiseSuppression: isEnabled }).catch((err) => {
-    logGroupCall('noise suppression change failed', {
-      error: summarizeError(err),
+    track.applyConstraints({ ...track.getConstraints(), noiseSuppression: isEnabled }).catch((err) => {
+      logGroupCall(state.callId, 'noise suppression change failed', {
+        error: summarizeError(err),
+      });
     });
   });
 }
 
-// Takes one's own microphone from the picked device. While muted, the next unmute takes it.
+// Takes one's own microphone in every call from the picked device. While muted, the next unmute takes it.
 export async function switchGroupCallMicrophone(deviceId?: string) {
   mediaPreferences.microphoneId = deviceId;
-  if (!state?.myId || !state.connection || !state.streams) return;
+  await Promise.all(Array.from(callStates.values(), switchMicrophone));
+}
+
+async function switchMicrophone(state: GroupCallState) {
+  if (!state.myId || !state.connection || !state.streams) return;
 
   const { myId, connection } = state;
   const oldStream = state.audioStream;
@@ -505,8 +522,8 @@ export async function switchGroupCallMicrophone(deviceId?: string) {
 
   try {
     state.audioStream = undefined;
-    const newStream: MediaStream = await getUserStream('audio');
-    if (!state || state.connection !== connection) {
+    const newStream: MediaStream = await getUserStream(state, 'audio');
+    if (state.isLeft || state.connection !== connection) {
       newStream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -524,19 +541,24 @@ export async function switchGroupCallMicrophone(deviceId?: string) {
     }
 
     oldStream!.getTracks().forEach((track) => track.stop());
-    updateGroupCallStreams(myId);
+    updateGroupCallStreams(state, myId);
   } catch (err) {
-    if (state && !state.audioStream) state.audioStream = oldStream;
-    logGroupCall('microphone change failed', {
+    if (!state.isLeft && !state.audioStream) state.audioStream = oldStream;
+    logGroupCall(state.callId, 'microphone change failed', {
       error: summarizeError(err),
     });
   }
 }
 
-// Takes one's own camera from the picked device. While the camera is off, the next one turned on is the picked one.
+// Takes one's own camera in every call from the picked device. While the camera is off, the next one turned on is the
+// picked one.
 export async function switchGroupCallCamera(deviceId?: string) {
   mediaPreferences.cameraId = deviceId;
-  if (!state?.myId || !state.connection || !state.streams) return;
+  await Promise.all(Array.from(callStates.values(), switchCamera));
+}
+
+async function switchCamera(state: GroupCallState) {
+  if (!state.myId || !state.connection || !state.streams) return;
 
   const { myId, connection } = state;
   const oldTrack = state.streams[myId]?.video?.getVideoTracks()[0];
@@ -546,8 +568,8 @@ export async function switchGroupCallCamera(deviceId?: string) {
   if (!sender) return;
 
   try {
-    const newStream: MediaStream = await getUserStream('video');
-    if (!state || state.connection !== connection) {
+    const newStream: MediaStream = await getUserStream(state, 'video');
+    if (state.isLeft || state.connection !== connection) {
       newStream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -556,45 +578,45 @@ export async function switchGroupCallCamera(deviceId?: string) {
     state.streams[myId].video = newStream;
     state.facingMode = 'user';
     oldTrack.stop();
-    updateGroupCallStreams(myId);
+    updateGroupCallStreams(state, myId);
   } catch (err) {
-    logGroupCall('camera change failed', {
+    logGroupCall(state.callId, 'camera change failed', {
       error: summarizeError(err),
     });
   }
 }
 
-export function getUserStreams(userId: string) {
-  return state?.streams?.[userId];
+export function getUserStreams(callId: string, userId: string) {
+  return callStates.get(callId)?.streams?.[userId];
 }
 
-export function setVolume(userId: string, volume: number) {
-  const participantFunctions = state?.participantFunctions?.[userId];
+export function setVolume(callId: string, userId: string, volume: number) {
+  const participantFunctions = callStates.get(callId)?.participantFunctions?.[userId];
   if (!participantFunctions) return;
   participantFunctions.setVolume?.(volume);
 }
 
-export function isStreamEnabled(streamType: StreamType, userId?: string) {
-  const id = userId || state?.myId;
-  const stream = id && getUserStreams(id)?.[streamType];
+export function isStreamEnabled(callId: string, streamType: StreamType, userId?: string) {
+  const id = userId || callStates.get(callId)?.myId;
+  const stream = id && getUserStreams(callId, id)?.[streamType];
   if (!stream) return false;
 
   return stream.getTracks()[0]?.enabled;
 }
 
-function updateGroupCallStreams(userId: string) {
-  state?.onUpdate?.({
+function updateGroupCallStreams(state: GroupCallState, userId: string) {
+  state.onUpdate?.({
     '@type': 'updateGroupCallStreams',
     userId,
-    hasAudioStream: isStreamEnabled('audio', userId),
-    hasVideoStream: isStreamEnabled('video', userId),
-    hasPresentationStream: isStreamEnabled('presentation', userId),
+    hasAudioStream: isStreamEnabled(state.callId, 'audio', userId),
+    hasVideoStream: isStreamEnabled(state.callId, 'video', userId),
+    hasPresentationStream: isStreamEnabled(state.callId, 'presentation', userId),
     amplitude: state.speaking?.[userId],
   });
 }
 
-async function getUserStream(streamType: StreamType, facing: VideoFacingModeEnum = 'user') {
-  if (streamType === 'audio' && state?.audioStream) {
+async function getUserStream(state: GroupCallState, streamType: StreamType, facing: VideoFacingModeEnum = 'user') {
+  if (streamType === 'audio' && state.audioStream) {
     return state.audioStream;
   }
 
@@ -632,7 +654,7 @@ async function getUserStream(streamType: StreamType, facing: VideoFacingModeEnum
     media = await navigator.mediaDevices.getUserMedia(buildConstraints());
   }
 
-  if (state && streamType === 'audio') {
+  if (!state.isLeft && streamType === 'audio') {
     state.audioStream = media;
   }
 
@@ -655,12 +677,13 @@ async function getUserStream(streamType: StreamType, facing: VideoFacingModeEnum
   return media;
 }
 
-export async function switchCameraInput() {
+export async function switchCameraInput(callId: string) {
+  const state = callStates.get(callId);
   if (!state?.myId || !state.connection || !state.streams || !state.facingMode) {
     return;
   }
 
-  const stream = getUserStreams(state.myId)?.video;
+  const stream = getUserStreams(callId, state.myId)?.video;
 
   if (!stream) return;
 
@@ -678,29 +701,30 @@ export async function switchCameraInput() {
 
   state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
   try {
-    const newStream = await getUserStream('video', state.facingMode);
+    const newStream = await getUserStream(state, 'video', state.facingMode);
 
     await sender.replaceTrack(newStream.getTracks()[0]);
     state.streams[state.myId].video = newStream;
   } catch (err) {
-    logGroupCall('switch camera failed', {
+    logGroupCall(callId, 'switch camera failed', {
       error: summarizeError(err),
     });
   }
 }
 
-export async function toggleStream(streamType: StreamType, value: boolean | undefined = undefined) {
+export async function toggleStream(callId: string, streamType: StreamType, value: boolean | undefined = undefined) {
+  const state = callStates.get(callId);
   if (!state || !state.myId || !state.connection || !state.streams) {
-    logGroupCall('toggle stream skipped: missing state', {
+    logGroupCall(callId, 'toggle stream skipped: missing state', {
       streamType,
       hasState: Boolean(state),
     });
     return;
   }
 
-  const stream = getUserStreams(state.myId)?.[streamType];
+  const stream = getUserStreams(callId, state.myId)?.[streamType];
   if (!stream) {
-    logGroupCall('toggle stream skipped: missing stream', {
+    logGroupCall(callId, 'toggle stream skipped: missing stream', {
       streamType,
       myId: state.myId,
     });
@@ -710,7 +734,7 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
   const track = stream.getTracks()[0];
 
   if (!track) {
-    logGroupCall('toggle stream skipped: missing track', {
+    logGroupCall(callId, 'toggle stream skipped: missing track', {
       streamType,
       stream: summarizeStream(stream),
     });
@@ -723,7 +747,7 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
   ].find((l) => track.id === l.track?.id);
 
   if (!sender) {
-    logGroupCall('toggle stream skipped: missing sender', {
+    logGroupCall(callId, 'toggle stream skipped: missing sender', {
       streamType,
       track: summarizeTrack(track),
     });
@@ -734,7 +758,7 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
 
   try {
     if (value && !track.enabled) {
-      const newStream = await getUserStream(streamType);
+      const newStream = await getUserStream(state, streamType);
       await sender.replaceTrack(newStream.getTracks()[0]);
       state.streams[state.myId][streamType] = newStream;
       if (streamType === 'video') {
@@ -752,8 +776,7 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
 
         source.connect(analyser);
 
-        state = {
-          ...state,
+        Object.assign(state, {
           audioSource: source,
           audioAnalyser: analyser,
           participantFunctions: {
@@ -767,7 +790,7 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
               },
             },
           },
-        };
+        });
       }
     } else if (!value && track.enabled) {
       const newStream = streamType === 'audio' ? state.silence : state.black;
@@ -787,10 +810,10 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
         state.audioAnalyser?.disconnect();
       }
     }
-    updateGroupCallStreams(state.myId!);
-    if (streamType === 'presentation' && !value) leavePresentation(true);
+    updateGroupCallStreams(state, state.myId);
+    if (streamType === 'presentation' && !value) leavePresentation(state, true);
   } catch (e) {
-    logGroupCall('toggle stream failed', {
+    logGroupCall(callId, 'toggle stream failed', {
       streamType,
       shouldEnable: value,
       error: summarizeError(e),
@@ -798,22 +821,23 @@ export async function toggleStream(streamType: StreamType, value: boolean | unde
   }
 }
 
-function updateConnectionState(connectionState: GroupCallConnectionState) {
-  logGroupCall('connection state update', {
+function updateConnectionState(state: GroupCallState, connectionState: GroupCallConnectionState) {
+  logGroupCall(state.callId, 'connection state update', {
     connectionState,
   });
-  state?.onUpdate?.({
+  state.onUpdate?.({
     '@type': 'updateGroupCallConnectionState',
     connectionState,
   });
 }
 
-export function leaveGroupCall() {
+export function leaveGroupCall(callId: string) {
+  const state = callStates.get(callId);
   if (!state) {
     return;
   }
 
-  logGroupCall('leave', {
+  logGroupCall(callId, 'leave', {
     myId: state.myId,
     connection: summarizeConnection(state.connection),
     screenshareConnection: summarizeConnection(state.screenshareConnection),
@@ -831,10 +855,10 @@ export function leaveGroupCall() {
   state.audioStream?.getTracks().forEach((track) => {
     track.stop();
   });
-  leavePresentation(true);
+  leavePresentation(state, true);
   state.dataChannel?.close();
   state.connection?.close();
-  updateConnectionState('disconnected');
+  updateConnectionState(state, 'disconnected');
 
   if (state.analyserInterval) {
     clearInterval(state.analyserInterval);
@@ -845,34 +869,30 @@ export function leaveGroupCall() {
   if (state.e2eAudioLevelInterval) {
     clearInterval(state.e2eAudioLevelInterval);
   }
+  // Only the call that has the encryption stops it
   state.e2e?.stopE2eCall().catch((err) => {
-    logGroupCall('encryption stop failed', {
+    logGroupCall(callId, 'encryption stop failed', {
       error: summarizeError(err),
     });
   });
-  if (videoActivityCheckTimeout) {
-    clearTimeout(videoActivityCheckTimeout);
-    videoActivityCheckTimeout = undefined;
+  if (state.videoActivityCheckTimeout) {
+    clearTimeout(state.videoActivityCheckTimeout);
+    state.videoActivityCheckTimeout = undefined;
   }
-  videoActivityByMid.clear();
-  videoStartTimes.clear();
-  handoverVideoMids.clear();
-  stalledVideoMids.clear();
-  serializedVideoActivity = undefined;
-  lastVideoActivityReportTime = 0;
   if (state.participantFunctions) {
     Object.values(state.participantFunctions).forEach(({ dispose }) => {
       dispose?.();
     });
   }
 
-  state = undefined;
-  requestedVideoHeights = undefined;
-  serializedRequestedVideoHeights = undefined;
+  // What is still running for the call tells nothing anymore
+  state.isLeft = true;
+  state.onUpdate = undefined;
+  callStates.delete(callId);
 }
 
-function analyzeAmplitudes() {
-  if (!state || !state.participantFunctions) return;
+function analyzeAmplitudes(state: GroupCallState) {
+  if (!state.participantFunctions) return;
 
   const { e2eAudioLevelTimes } = state;
   if (e2eAudioLevelTimes) {
@@ -881,52 +901,55 @@ function analyzeAmplitudes() {
       if (now - e2eAudioLevelTimes[id] < E2E_AUDIO_LEVEL_TIMEOUT) return;
 
       delete e2eAudioLevelTimes[id];
-      updateAmplitude(id, 0);
+      updateAmplitude(state, id, 0);
     });
   }
 
   Object.keys(state.participantFunctions).forEach((id) => {
     // In an encrypted call the others' volumes come with their sound, see `setGroupCallAudioLevels`
-    if (e2eAudioLevelTimes && id !== state!.myId) return;
+    if (e2eAudioLevelTimes && id !== state.myId) return;
 
-    const participantFunctions = state!.participantFunctions![id];
+    const participantFunctions = state.participantFunctions![id];
     if (!participantFunctions) return;
 
     const { getCurrentAmplitude } = participantFunctions;
 
     if (getCurrentAmplitude) {
-      updateAmplitude(id, getCurrentAmplitude());
+      updateAmplitude(state, id, getCurrentAmplitude());
     }
   });
 }
 
-function updateAmplitude(userId: string, amplitude: number) {
-  const prevAmplitude = state!.speaking![userId] || 0;
-  state!.speaking![userId] = amplitude;
+function updateAmplitude(state: GroupCallState, userId: string, amplitude: number) {
+  const prevAmplitude = state.speaking![userId] || 0;
+  state.speaking![userId] = amplitude;
   if ((amplitude > THRESHOLD && prevAmplitude <= THRESHOLD)
     || (amplitude <= THRESHOLD && prevAmplitude > THRESHOLD)) {
-    updateGroupCallStreams(userId);
+    updateGroupCallStreams(state, userId);
   }
 }
 
 // The volumes (0..1) of the others in an encrypted call, which come within their sound. Telegram's apps ignore the
-// level in the RTP header of such a call, so the speaking indicators follow these.
-export function setGroupCallAudioLevels(levels: Record<string, number>) {
-  const e2eAudioLevelTimes = state?.e2eAudioLevelTimes;
-  if (!e2eAudioLevelTimes) return;
+// level in the RTP header of such a call, so the speaking indicators follow these. Only the encrypted call has them.
+export function setGroupCallAudioLevels(callId: string, levels: Record<string, number>) {
+  const state = callStates.get(callId);
+  if (!state?.e2eAudioLevelTimes) return;
+
+  const { e2eAudioLevelTimes } = state;
 
   const now = Date.now();
   Object.keys(levels).forEach((id) => {
     e2eAudioLevelTimes[id] = now;
-    updateAmplitude(id, levels[id]);
+    updateAmplitude(state, id, levels[id]);
   });
 }
 
 // One's own volume goes to the others within the encrypted sound, where their speaking indicators take it from
-function sendE2eAudioLevel() {
-  if (!state?.e2e || !state.myId) return;
+function sendE2eAudioLevel(state: GroupCallState) {
+  if (!state.e2e || !state.myId) return;
 
-  const level = isStreamEnabled('audio') ? state.participantFunctions?.[state.myId]?.getCurrentAmplitude?.() || 0 : 0;
+  const level = isStreamEnabled(state.callId, 'audio')
+    ? state.participantFunctions?.[state.myId]?.getCurrentAmplitude?.() || 0 : 0;
   // Silence is told once
   if (!level && !state.lastE2eAudioLevel) return;
 
@@ -934,10 +957,13 @@ function sendE2eAudioLevel() {
   state.e2e.setE2eAudioLevel({ level, isSpeech: level > THRESHOLD });
 }
 
-function getRemoteVideoHeightsByEndpoint() {
+function getRemoteVideoHeightsByEndpoint(state: GroupCallState) {
   const heights: Record<string, number> = {};
-  const videoSsrcs = (state?.conference?.ssrcs || [])
+  const videoSsrcs = (state.conference?.ssrcs || [])
     .filter((ssrc) => ssrc.isVideo && !ssrc.isRemoved && ssrc.userId && ssrc.endpoint);
+  const {
+    requestedVideoHeights, videoStartTimes, handoverVideoMids, stalledVideoMids,
+  } = state;
 
   // Until the UI says which videos it shows, every video comes in the lowest layer
   if (!requestedVideoHeights) {
@@ -953,7 +979,7 @@ function getRemoteVideoHeightsByEndpoint() {
   // The server serves the videos in the order they are listed, so the requested order is kept
   Object.keys(requestedVideoHeights).forEach((key) => {
     const ssrc = ssrcByKey.get(key);
-    const height = requestedVideoHeights![key];
+    const height = requestedVideoHeights[key];
     if (ssrc && height) {
       heights[ssrc.endpoint] = height;
     }
@@ -973,12 +999,12 @@ function getRemoteVideoHeightsByEndpoint() {
   return heights;
 }
 
-function scheduleVideoActivityCheck() {
-  if (videoActivityCheckTimeout) return;
+function scheduleVideoActivityCheck(state: GroupCallState) {
+  if (state.videoActivityCheckTimeout) return;
 
-  videoActivityCheckTimeout = window.setTimeout(() => {
-    videoActivityCheckTimeout = undefined;
-    void checkVideoActivity();
+  state.videoActivityCheckTimeout = window.setTimeout(() => {
+    state.videoActivityCheckTimeout = undefined;
+    void checkVideoActivity(state);
   }, VIDEO_START_CHECK_DELAY);
 }
 
@@ -986,9 +1012,11 @@ function scheduleVideoActivityCheck() {
 // may not be sending anything, what is known about the participant may be out of date (a restarted video comes
 // under another endpoint, and a participant may have left unnoticed), or what arrives cannot be decoded. Data alone
 // is not enough: a camera that trickles in a little without a single decodable picture leaves a black tile.
-async function checkVideoActivity() {
-  const connection = state?.connection;
-  if (!connection || isCheckingVideoActivity) return;
+async function checkVideoActivity(state: GroupCallState) {
+  const {
+    connection, videoActivityByMid, videoStartTimes, handoverVideoMids, stalledVideoMids,
+  } = state;
+  if (!connection || state.isCheckingVideoActivity) return;
 
   // No video comes while the call is connecting, which says nothing about the cameras
   if (connection.connectionState !== 'connected') {
@@ -996,16 +1024,16 @@ async function checkVideoActivity() {
     return;
   }
 
-  isCheckingVideoActivity = true;
+  state.isCheckingVideoActivity = true;
   let stats: RTCStatsReport;
   try {
     stats = await connection.getStats();
   } finally {
-    isCheckingVideoActivity = false;
+    state.isCheckingVideoActivity = false;
   }
 
-  const ssrcs = state?.conference?.ssrcs;
-  if (!state || state.connection !== connection || !ssrcs) return;
+  const ssrcs = state.conference?.ssrcs;
+  if (state.isLeft || state.connection !== connection || !ssrcs) return;
 
   const framesByMid = new Map<string, number>();
   let hasVideoReports = false;
@@ -1020,7 +1048,7 @@ async function checkVideoActivity() {
   // The videos cannot be told apart when the reports come without `mid`. Every camera counts as playing then.
   const canTellActivity = !hasVideoReports || framesByMid.size > 0;
 
-  const heightsByEndpoint = getRemoteVideoHeightsByEndpoint();
+  const heightsByEndpoint = getRemoteVideoHeightsByEndpoint(state);
   const now = Date.now();
   const cameraMids = new Set<string>();
   const activeUserIds: string[] = [];
@@ -1074,10 +1102,11 @@ async function checkVideoActivity() {
   });
 
   const serialized = JSON.stringify([activeUserIds, stalledUserIds]);
-  const shouldRepeat = stalledUserIds.length > 0 && now - lastVideoActivityReportTime >= STALLED_VIDEO_REPORT_INTERVAL;
-  if (serialized !== serializedVideoActivity || shouldRepeat) {
-    serializedVideoActivity = serialized;
-    lastVideoActivityReportTime = now;
+  const shouldRepeat = stalledUserIds.length > 0
+    && now - state.lastVideoActivityReportTime >= STALLED_VIDEO_REPORT_INTERVAL;
+  if (serialized !== state.serializedVideoActivity || shouldRepeat) {
+    state.serializedVideoActivity = serialized;
+    state.lastVideoActivityReportTime = now;
     state.onUpdate?.({
       '@type': 'updateGroupCallVideoActivity',
       activeUserIds,
@@ -1086,13 +1115,13 @@ async function checkVideoActivity() {
   }
 
   if (hasRequestChanges) {
-    updateRemoteVideoConstraints();
+    updateRemoteVideoConstraints(state);
   }
 }
 
 // Limits each remote video to the simulcast layer its tile needs. `displayHeights` maps `${userId}_${type}`
 // (`type` is `video` or `screen`) to the displayed height in device pixels; `0` stops receiving that video.
-export function setGroupCallVideoHeights(displayHeights: Record<string, number>) {
+export function setGroupCallVideoHeights(callId: string, displayHeights: Record<string, number>) {
   const heights: Record<string, number> = {};
   Object.keys(displayHeights).forEach((key) => {
     const displayHeight = displayHeights[key];
@@ -1105,19 +1134,27 @@ export function setGroupCallVideoHeights(displayHeights: Record<string, number>)
   // A new request is only worth sending when a video is added, dropped or changes its layer. The order alone
   // changes whenever the tiles move.
   const serializedHeights = JSON.stringify(Object.keys(heights).sort().map((key) => [key, heights[key]]));
-  if (serializedHeights === serializedRequestedVideoHeights) return;
+  // The UI may ask before the call is joined, which then takes the heights
+  const state = callStates.get(callId);
+  const requested: RequestedVideoHeights = state || pendingVideoHeights.get(callId) || {};
+  if (serializedHeights === requested.serializedRequestedVideoHeights) return;
 
-  requestedVideoHeights = heights;
-  serializedRequestedVideoHeights = serializedHeights;
-  updateRemoteVideoConstraints();
+  requested.requestedVideoHeights = heights;
+  requested.serializedRequestedVideoHeights = serializedHeights;
+  if (!state) {
+    pendingVideoHeights.set(callId, requested);
+    return;
+  }
+
+  updateRemoteVideoConstraints(state);
 }
 
-function sendDataChannelMessage(message: GroupCallDataChannelMessage) {
-  if (!state?.dataChannel || state.dataChannel.readyState !== 'open') {
-    logGroupCall('data channel send skipped', {
+function sendDataChannelMessage(state: GroupCallState, message: GroupCallDataChannelMessage) {
+  if (!state.dataChannel || state.dataChannel.readyState !== 'open') {
+    logGroupCall(state.callId, 'data channel send skipped', {
       colibriClass: message.colibriClass,
-      hasDataChannel: Boolean(state?.dataChannel),
-      readyState: state?.dataChannel?.readyState,
+      hasDataChannel: Boolean(state.dataChannel),
+      readyState: state.dataChannel?.readyState,
     });
     return false;
   }
@@ -1128,8 +1165,8 @@ function sendDataChannelMessage(message: GroupCallDataChannelMessage) {
   return true;
 }
 
-function updateRemoteVideoConstraints() {
-  const heightsByEndpoint = getRemoteVideoHeightsByEndpoint();
+function updateRemoteVideoConstraints(state: GroupCallState) {
+  const heightsByEndpoint = getRemoteVideoHeightsByEndpoint(state);
   const endpoints = Object.keys(heightsByEndpoint);
   const constraints: Record<string, { minHeight: number; maxHeight: number }> = {};
 
@@ -1145,7 +1182,7 @@ function updateRemoteVideoConstraints() {
     };
   });
 
-  sendDataChannelMessage({
+  sendDataChannelMessage(state, {
     colibriClass: 'ReceiverVideoConstraints',
     defaultConstraints: {
       maxHeight: 0,
@@ -1156,18 +1193,18 @@ function updateRemoteVideoConstraints() {
   });
 }
 
-function createDataChannel(connection: RTCPeerConnection) {
+function createDataChannel(state: GroupCallState, connection: RTCPeerConnection) {
   const dataChannel = connection.createDataChannel('data', {
     id: 0,
   });
 
   dataChannel.onopen = () => {
-    updateRemoteVideoConstraints();
+    updateRemoteVideoConstraints(state);
   };
 
   dataChannel.onmessage = (e) => {
     if (typeof e.data !== 'string') {
-      logGroupCall('data channel non-string message', {
+      logGroupCall(state.callId, 'data channel non-string message', {
         dataType: typeof e.data,
       });
       return;
@@ -1177,7 +1214,7 @@ function createDataChannel(connection: RTCPeerConnection) {
     try {
       data = JSON.parse(e.data) as GroupCallDataChannelMessage;
     } catch (err) {
-      logGroupCall('data channel message parse failed', {
+      logGroupCall(state.callId, 'data channel message parse failed', {
         dataLength: e.data.length,
         error: summarizeError(err),
       });
@@ -1197,7 +1234,7 @@ function createDataChannel(connection: RTCPeerConnection) {
   };
 
   dataChannel.onerror = (e) => {
-    logGroupCall('data channel error', {
+    logGroupCall(state.callId, 'data channel error', {
       id: dataChannel.id,
       label: dataChannel.label,
       readyState: dataChannel.readyState,
@@ -1227,9 +1264,10 @@ async function negotiateParticipants(connection: RTCPeerConnection, conference: 
   });
 }
 
-export async function handleUpdateGroupCallParticipants(updatedParticipants: GroupCallParticipant[]) {
+export async function handleUpdateGroupCallParticipants(callId: string, updatedParticipants: GroupCallParticipant[]) {
+  const state = callStates.get(callId);
   if (!state) {
-    logGroupCall('participants update skipped: missing state', {
+    logGroupCall(callId, 'participants update skipped: missing state', {
       participantCount: updatedParticipants.length,
     });
     return;
@@ -1240,7 +1278,7 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
   } = state;
 
   if (!participants || !conference || !connection || !conference.ssrcs || !conference.transport || !myId) {
-    logGroupCall('participants update skipped: incomplete state', {
+    logGroupCall(callId, 'participants update skipped: incomplete state', {
       participantCount: updatedParticipants.length,
       hasParticipants: Boolean(participants),
       hasConference: Boolean(conference),
@@ -1256,13 +1294,13 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
   if (updatedParticipants.find((participant) => {
     return participant.isSelf
       && participant.source
-      !== state?.conference?.ssrcs?.find((l) => l.isMain && !l.isVideo)?.sourceGroups[0].sources[0];
+      !== state.conference?.ssrcs?.find((l) => l.isMain && !l.isVideo)?.sourceGroups[0].sources[0];
   })) {
-    logGroupCall('participants update detected self source mismatch; leaving', {
+    logGroupCall(callId, 'participants update detected self source mismatch; leaving', {
       participants: updatedParticipants.map(summarizeParticipant),
-      mainAudioSource: state?.conference?.ssrcs?.find((l) => l.isMain && !l.isVideo)?.sourceGroups[0].sources[0],
+      mainAudioSource: state.conference?.ssrcs?.find((l) => l.isMain && !l.isVideo)?.sourceGroups[0].sources[0],
     });
-    leaveGroupCall();
+    leaveGroupCall(callId);
     return;
   }
 
@@ -1270,9 +1308,9 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
     if (participant.isSelf) {
       if (participant.isMuted && !participant.canSelfUnmute) {
         // Muted by admin
-        toggleStream('audio', false);
-        toggleStream('video', false);
-        toggleStream('presentation', false);
+        toggleStream(callId, 'audio', false);
+        toggleStream(callId, 'video', false);
+        toggleStream(callId, 'presentation', false);
       }
       return;
     }
@@ -1317,10 +1355,10 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
     });
 
     if (!isAudioLeft && !hasAudio) {
-      state!.lastMid = state!.lastMid + 1;
-      logGroupCall('participant audio source added', {
+      state.lastMid = state.lastMid + 1;
+      logGroupCall(callId, 'participant audio source added', {
         participant: summarizeParticipant(participant),
-        mid: state!.lastMid.toString(),
+        mid: state.lastMid.toString(),
       });
       addSsrc(conference.ssrcs!, {
         userId: participant.id,
@@ -1330,17 +1368,17 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         sourceGroups: [{
           sources: [participant.source],
         }],
-        mid: state!.lastMid.toString(),
+        mid: state.lastMid.toString(),
       });
     }
 
     if (!isVideoLeft && !hasVideo && participant.video) {
-      state!.lastMid = state!.lastMid + 1;
+      state.lastMid = state.lastMid + 1;
 
-      logGroupCall('participant video source added', {
+      logGroupCall(callId, 'participant video source added', {
         participant: summarizeParticipant(participant),
         endpoint: participant.video.endpoint,
-        mid: state!.lastMid.toString(),
+        mid: state.lastMid.toString(),
         sourceGroups: participant.video.sourceGroups,
       });
       addSsrc(conference.ssrcs!, {
@@ -1349,16 +1387,16 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         endpoint: participant.video.endpoint,
         isVideo: true,
         sourceGroups: participant.video.sourceGroups,
-        mid: state!.lastMid.toString(),
+        mid: state.lastMid.toString(),
       });
     }
 
     if (!isPresentationLeft && !hasPresentation && participant.presentation) {
-      state!.lastMid = state!.lastMid + 1;
-      logGroupCall('participant presentation source added', {
+      state.lastMid = state.lastMid + 1;
+      logGroupCall(callId, 'participant presentation source added', {
         participant: summarizeParticipant(participant),
         endpoint: participant.presentation.endpoint,
-        mid: state!.lastMid.toString(),
+        mid: state.lastMid.toString(),
         sourceGroups: participant.presentation.sourceGroups,
       });
       addSsrc(conference.ssrcs!, {
@@ -1368,13 +1406,13 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
         endpoint: participant.presentation.endpoint,
         isVideo: true,
         sourceGroups: participant.presentation.sourceGroups,
-        mid: state!.lastMid.toString(),
+        mid: state.lastMid.toString(),
       });
     }
   });
 
   // Before the negotiation, after which the new sources bring media
-  updateE2eSsrcUsers();
+  updateE2eSsrcUsers(state);
 
   if (state.updatingParticipantsQueue) {
     state.updatingParticipantsQueue.push(conference);
@@ -1385,32 +1423,30 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
 
   try {
     await negotiateParticipants(connection, conference as Conference);
-    updateRemoteVideoConstraints();
+    updateRemoteVideoConstraints(state);
 
-    updateGroupCallStreams(myId);
+    updateGroupCallStreams(state, myId);
     if (state.updatingParticipantsQueue.length > 0) {
       for (const newConference of state.updatingParticipantsQueue) {
         await negotiateParticipants(connection, newConference as Conference);
-        updateRemoteVideoConstraints();
-        updateGroupCallStreams(myId);
+        updateRemoteVideoConstraints(state);
+        updateGroupCallStreams(state, myId);
       }
     }
   } catch (e) {
-    logGroupCall('participants negotiation failed', {
+    logGroupCall(callId, 'participants negotiation failed', {
       error: summarizeError(e),
       connection: summarizeConnection(connection),
     });
   } finally {
-    if (state) {
-      state.updatingParticipantsQueue = undefined;
-    }
+    state.updatingParticipantsQueue = undefined;
   }
 }
 
 // The encryption tells each received frame's sender by its source: every audio, video and screen sharing source of
 // every participant
-function updateE2eSsrcUsers() {
-  if (!state?.e2e || !state.conference?.ssrcs) return;
+function updateE2eSsrcUsers(state: GroupCallState) {
+  if (!state.e2e || !state.conference?.ssrcs) return;
 
   const userIdBySsrc: Record<number, string> = {};
   state.conference.ssrcs.forEach(({ userId, isMain, sourceGroups }) => {
@@ -1435,9 +1471,12 @@ function updateE2eSsrcUsers() {
 //   state.dataChannel.send(JSON.stringify(message));
 // }
 
-export async function handleUpdateGroupCallConnection(data: GroupCallConnectionData, isPresentation: boolean) {
+export async function handleUpdateGroupCallConnection(
+  callId: string, data: GroupCallConnectionData, isPresentation: boolean,
+) {
+  const state = callStates.get(callId);
   if (!state) {
-    logGroupCall('connection update skipped: missing state', {
+    logGroupCall(callId, 'connection update skipped: missing state', {
       isPresentation,
       data: summarizeConnectionData(data),
     });
@@ -1448,7 +1487,7 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
   const connection = isPresentation ? state.screenshareConnection : state.connection;
 
   if (!conference || !connection || !conference.ssrcs) {
-    logGroupCall('connection update skipped: incomplete state', {
+    logGroupCall(callId, 'connection update skipped: incomplete state', {
       isPresentation,
       hasConference: Boolean(conference),
       hasConnection: Boolean(connection),
@@ -1477,10 +1516,7 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
       })),
   };
 
-  state = {
-    ...state,
-    ...(!isPresentation ? { conference: newConference } : { screenshareConference: newConference }),
-  };
+  Object.assign(state, !isPresentation ? { conference: newConference } : { screenshareConference: newConference });
 
   try {
     const sdp = buildSdp(newConference, true, isPresentation);
@@ -1491,7 +1527,7 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
     // state.resolveTest();
     // state.test = true;
   } catch (e) {
-    logGroupCall('server answer apply failed', {
+    logGroupCall(callId, 'server answer apply failed', {
       isPresentation,
       error: summarizeError(e),
       connection: summarizeConnection(connection),
@@ -1499,27 +1535,29 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
   }
 }
 
-function handleTrack(e: RTCTrackEvent) {
+function handleTrack(state: GroupCallState, e: RTCTrackEvent) {
+  // The encryption may already serve another call
+  if (state.isLeft) return;
+
   // A reopened section brings its track again, through the same receiver
-  if (state?.e2eReceivers && !state.e2eReceivers.has(e.receiver)) {
+  if (state.e2eReceivers && !state.e2eReceivers.has(e.receiver)) {
     state.e2eReceivers.add(e.receiver);
     state.e2e!.attachE2eReceiver(e.receiver, e.track.kind as E2eCallMediaKind);
   }
 
-  if (!state || !state.audioElement || !state.audioContext || !state.mediaStream) {
-    logGroupCall('remote track skipped: incomplete state', {
+  if (!state.audioElement || !state.audioContext || !state.mediaStream) {
+    logGroupCall(state.callId, 'remote track skipped: incomplete state', {
       track: summarizeTrack(e.track),
       streamCount: e.streams.length,
-      hasState: Boolean(state),
-      hasAudioElement: Boolean(state?.audioElement),
-      hasAudioContext: Boolean(state?.audioContext),
-      hasMediaStream: Boolean(state?.mediaStream),
+      hasAudioElement: Boolean(state.audioElement),
+      hasAudioContext: Boolean(state.audioContext),
+      hasMediaStream: Boolean(state.mediaStream),
     });
     return;
   }
   const ssrc = state.conference?.ssrcs?.find((l) => l.mid === e.transceiver.mid);
   if (!ssrc) {
-    logGroupCall('remote track skipped: no matching ssrc', {
+    logGroupCall(state.callId, 'remote track skipped: no matching ssrc', {
       track: summarizeTrack(e.track),
       mid: e.transceiver.mid,
       endpoint: e.track.id,
@@ -1537,23 +1575,23 @@ function handleTrack(e: RTCTrackEvent) {
   const stream = new MediaStream([e.track]);
 
   e.track.onended = () => {
-    logGroupCall('remote track ended', {
+    logGroupCall(state.callId, 'remote track ended', {
       userId,
       streamType,
       track: summarizeTrack(e.track),
     });
-    if (state?.streams?.[userId]?.[streamType] !== stream) return;
+    if (state.isLeft || state.streams?.[userId]?.[streamType] !== stream) return;
 
     if (streamType === 'audio') {
       state.participantFunctions?.[userId]?.dispose?.();
       delete state.participantFunctions?.[userId];
     }
-    delete state?.streams?.[userId][streamType];
-    updateGroupCallStreams(userId);
+    delete state.streams[userId][streamType];
+    updateGroupCallStreams(state, userId);
   };
   e.track.onmute = () => undefined;
   // A track is unmuted when its first data comes
-  e.track.onunmute = e.track.kind === 'video' ? scheduleVideoActivityCheck : () => undefined;
+  e.track.onunmute = e.track.kind === 'video' ? () => scheduleVideoActivityCheck(state) : () => undefined;
 
   if (e.track.kind === 'audio') {
     const { audioContext } = state;
@@ -1581,8 +1619,7 @@ function handleTrack(e: RTCTrackEvent) {
     test.muted = true;
     test.remove();
 
-    state = {
-      ...state,
+    Object.assign(state, {
       participantFunctions: {
         ...state.participantFunctions,
         [userId]: {
@@ -1606,11 +1643,10 @@ function handleTrack(e: RTCTrackEvent) {
           },
         },
       },
-    };
+    });
   }
 
-  state = {
-    ...state,
+  Object.assign(state, {
     streams: {
       ...state.streams,
       [userId]: {
@@ -1618,50 +1654,51 @@ function handleTrack(e: RTCTrackEvent) {
         [streamType]: stream,
       },
     },
-  };
+  });
 
-  updateGroupCallStreams(userId);
+  updateGroupCallStreams(state, userId);
 }
 
 function initializeConnection(
+  state: GroupCallState,
   streams: MediaStream[],
   resolve: (payload?: JoinGroupCallPayload) => void,
   isPresentation = false,
 ) {
   const connection = new RTCPeerConnection();
 
-  const dataChannel = isPresentation ? undefined : createDataChannel(connection);
+  const dataChannel = isPresentation ? undefined : createDataChannel(state, connection);
 
   streams.forEach((stream) => stream.getTracks().forEach((track) => {
     const sender = connection.addTrack(track, stream);
     // Before the connection is negotiated, so that nothing goes out unencrypted. The microphone and the cameras that
     // are turned on later take the place of these tracks in the same senders.
-    state?.e2e?.attachE2eSender(sender, track.kind as E2eCallMediaKind);
+    state.e2e?.attachE2eSender(sender, track.kind as E2eCallMediaKind);
   }));
 
   if (!isPresentation) {
     connection.oniceconnectionstatechange = () => {
       const connectionState = connection.iceConnectionState;
       if (connectionState === 'connected' || connectionState === 'completed') {
-        updateConnectionState('connected');
+        updateConnectionState(state, 'connected');
       } else if (connectionState === 'checking' || connectionState === 'new') {
-        updateConnectionState('connecting');
+        updateConnectionState(state, 'connecting');
       } else if (connection.iceConnectionState === 'disconnected') {
-        updateConnectionState('reconnecting');
+        updateConnectionState(state, 'reconnecting');
       } else if (connectionState === 'failed') {
-        updateConnectionState('failed');
+        updateConnectionState(state, 'failed');
       }
     };
     // The connection as a whole can fail while its ICE state still says it is reconnecting
     connection.addEventListener('connectionstatechange', () => {
-      if (connection.connectionState === 'failed' && state?.connection === connection) {
-        updateConnectionState('failed');
+      if (connection.connectionState === 'failed' && state.connection === connection) {
+        updateConnectionState(state, 'failed');
       }
     });
   }
-  connection.ontrack = handleTrack;
+  connection.ontrack = (e) => handleTrack(state, e);
   connection.onnegotiationneeded = async () => {
-    if (!state) return;
+    if (state.isLeft) return;
 
     const { myId } = state;
 
@@ -1675,22 +1712,22 @@ function initializeConnection(
     if (isPresentation && offer.sdp) {
       offer = {
         ...offer,
-        sdp: mungePresentationOfferSdp(offer.sdp),
+        sdp: mungePresentationOfferSdp(state, offer.sdp),
       };
     }
-    logGroupCall('local offer created', {
+    logGroupCall(state.callId, 'local offer created', {
       isPresentation,
       sdp: offer.sdp ? summarizeSdp(offer.sdp, true) : undefined,
     });
 
     await connection.setLocalDescription(offer);
-    if (!offer.sdp) {
+    if (state.isLeft || !offer.sdp) {
       return;
     }
 
     const sdp = parseSdp(offer);
     if (!sdp) {
-      logGroupCall('local offer parse failed', {
+      logGroupCall(state.callId, 'local offer parse failed', {
         isPresentation,
       });
       resolve(undefined);
@@ -1740,8 +1777,7 @@ function initializeConnection(
     const audioStream = streams.find((l) => l.getTracks()[0].kind === 'audio');
     const videoStream = streams.find((l) => l.getTracks()[0].kind === 'video');
 
-    state = {
-      ...state,
+    Object.assign(state, {
       ...(!isPresentation ? {
         conference: {
           ...conference,
@@ -1761,9 +1797,9 @@ function initializeConnection(
           ...(!isPresentation && videoStream ? { video: videoStream } : { presentation: videoStream }),
         },
       },
-    };
+    });
 
-    updateGroupCallStreams(myId);
+    updateGroupCallStreams(state, myId);
 
     resolve(sdp);
   };
@@ -1771,51 +1807,59 @@ function initializeConnection(
   return { connection, dataChannel };
 }
 
-export async function startSharingScreen(): Promise<JoinGroupCallPayload | undefined> {
+export async function startSharingScreen(callId: string): Promise<JoinGroupCallPayload | undefined> {
+  const state = callStates.get(callId);
   if (!state) {
-    logGroupCall('start sharing screen skipped: missing state');
+    logGroupCall(callId, 'start sharing screen skipped: missing state');
     return undefined;
   }
 
   try {
-    const stream: MediaStream | undefined = await getUserStream('presentation');
+    const stream: MediaStream | undefined = await getUserStream(state, 'presentation');
 
     if (!stream) {
-      logGroupCall('start sharing screen failed: missing stream');
+      logGroupCall(callId, 'start sharing screen failed: missing stream');
+      return undefined;
+    }
+
+    // Left while the screen was being picked
+    if (state.isLeft) {
+      stream.getTracks().forEach((track) => track.stop());
       return undefined;
     }
 
     stream.getTracks()[0].onended = () => {
-      if (state && state.myId) {
-        logGroupCall('screen sharing track ended', {
+      if (!state.isLeft && state.myId) {
+        logGroupCall(state.callId, 'screen sharing track ended', {
           myId: state.myId,
           stream: summarizeStream(stream),
         });
         delete state.streams?.[state.myId].presentation;
-        updateGroupCallStreams(state.myId);
-        leavePresentation();
+        updateGroupCallStreams(state, state.myId);
+        leavePresentation(state);
       }
     };
 
     return await new Promise((resolve) => {
-      const { connection, dataChannel } = initializeConnection([stream], resolve, true);
-      state = {
-        ...state!,
+      const { connection, dataChannel } = initializeConnection(state, [stream], resolve, true);
+      Object.assign(state, {
         screenshareConnection: connection,
         screenshareDataChannel: dataChannel,
-      };
+      });
     });
   } catch (e) {
-    logGroupCall('start sharing screen failed', {
+    logGroupCall(callId, 'start sharing screen failed', {
       error: summarizeError(e),
     });
     return undefined;
   }
 }
 
-// With `isE2e`, every sent and received frame goes through the encryption of a conference call. Its module is loaded
-// for such a call only.
+// Joins the call with its own connection, media and timers, next to any other joined call. With `isE2e`, every sent
+// and received frame goes through the encryption of a conference call. Its module is loaded for such a call only, and
+// it serves one call at a time.
 export async function joinGroupCall(
+  callId: string,
   myId: string,
   audioContext: AudioContext,
   audioElement: HTMLAudioElement,
@@ -1823,22 +1867,25 @@ export async function joinGroupCall(
   isE2e?: boolean,
 ): Promise<JoinGroupCallPayload | undefined> {
   const e2e = isE2e ? await import('../../tde2e/e2eCall') : undefined;
-  if (state) {
+  if (callStates.has(callId)) {
     throw Error('Already in call');
   }
+  if (e2e && Array.from(callStates.values()).some((callState) => callState.e2e)) {
+    throw Error('Already in an encrypted call');
+  }
 
-  logGroupCall('join', {
+  logGroupCall(callId, 'join', {
     myId,
     audioContextState: audioContext.state,
     isE2e,
   });
-  updateConnectionState('connecting');
 
   const mediaStream = new MediaStream();
   audioElement.srcObject = mediaStream;
   safePlay(audioElement);
 
-  state = {
+  const state: GroupCallState = {
+    callId,
     onUpdate,
     participants: [],
     myId,
@@ -1846,8 +1893,8 @@ export async function joinGroupCall(
     silence: silence(audioContext),
     black: black({ width: 640, height: 480 }),
     // @ts-ignore
-    analyserInterval: setInterval(analyzeAmplitudes, 1000),
-    stalledVideoInterval: window.setInterval(checkVideoActivity, VIDEO_ACTIVITY_CHECK_INTERVAL),
+    analyserInterval: setInterval(() => analyzeAmplitudes(state), 1000),
+    stalledVideoInterval: window.setInterval(() => checkVideoActivity(state), VIDEO_ACTIVITY_CHECK_INTERVAL),
     audioElement,
     // destination,
     audioContext,
@@ -1855,22 +1902,40 @@ export async function joinGroupCall(
     lastMid: DEFAULT_MID,
     e2e,
     e2eReceivers: e2e && new WeakSet(),
-    e2eAudioLevelInterval: e2e && window.setInterval(sendE2eAudioLevel, E2E_AUDIO_LEVEL_INTERVAL),
+    e2eAudioLevelInterval: e2e && window.setInterval(() => sendE2eAudioLevel(state), E2E_AUDIO_LEVEL_INTERVAL),
     e2eAudioLevelTimes: e2e && {},
+    ...pendingVideoHeights.get(callId),
+    videoActivityByMid: new Map(),
+    videoStartTimes: new Map(),
+    handoverVideoMids: new Set(),
+    stalledVideoMids: new Set(),
+    lastVideoActivityReportTime: 0,
   };
-  void applySpeakerPreference(audioContext);
+  callStates.set(callId, state);
+  pendingVideoHeights.delete(callId);
+  void applySpeakerPreference(state);
 
   // Prepare microphone
-  void getUserStream('audio').catch((err) => {
-    logGroupCall('initial microphone preparation failed', {
+  void getUserStream(state, 'audio').catch((err) => {
+    logGroupCall(callId, 'initial microphone preparation failed', {
       error: summarizeError(err),
     });
   });
 
   return new Promise((resolve) => {
-    state = {
-      ...state!,
-      ...initializeConnection([state!.silence!, state!.black!], resolve),
-    };
+    Object.assign(state, initializeConnection(state, [state.silence!, state.black!], resolve));
   });
+}
+
+// A conference call that is created is joined before the server gives its ID, and goes by another until then
+export function changeGroupCallId(callId: string, newCallId: string) {
+  const state = callStates.get(callId);
+  if (!state || callStates.has(newCallId)) return;
+
+  logGroupCall(callId, 'ID change', {
+    newCallId,
+  });
+  callStates.delete(callId);
+  state.callId = newCallId;
+  callStates.set(newCallId, state);
 }

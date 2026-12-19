@@ -97,6 +97,7 @@ const HIDDEN_REGION_STYLE = 'visibility: hidden; width: 0; height: 0;';
 const EMPTY_REGIONS: VideoRegions = { stageStyle: HIDDEN_REGION_STYLE, gridStyle: HIDDEN_REGION_STYLE };
 
 export default function useGroupCallVideoLayout({
+  groupCallId,
   primaryContainerRef,
   gridContainerRef,
   secondaryContainerRef,
@@ -111,6 +112,7 @@ export default function useGroupCallVideoLayout({
   tileScale = 1,
   isDataSaver,
 }: {
+  groupCallId: string;
   primaryContainerRef: ElementRef<HTMLDivElement>;
   gridContainerRef: ElementRef<HTMLDivElement>;
   secondaryContainerRef: ElementRef<HTMLDivElement>;
@@ -245,7 +247,7 @@ export default function useGroupCallVideoLayout({
     });
     middleLayerKeysRef.current = middleLayerKeys;
 
-    setGroupCallVideoHeights(displayHeights);
+    setGroupCallVideoHeights(groupCallId, displayHeights);
   });
 
   const recalculateLayout = useLastCallback(() => {
