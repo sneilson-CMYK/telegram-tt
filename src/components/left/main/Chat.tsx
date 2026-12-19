@@ -443,14 +443,17 @@ const Chat = ({
   const autoDeleteInfoText = historyTtlText
     ? lang('AutoDeleteSetInfo', { time: historyTtlText })
     : undefined;
-  const shouldShowAutoDeleteBadge = !isAvatarOnlineShown && !chat.subscriptionUntil && Boolean(autoDeleteInfoText);
-  const avatarColorClassName = shouldShowAutoDeleteBadge
-    ? getPeerColorClass(getPeerColorKey(avatarPeer, true)!)
-    : undefined;
   // A community shows the video chat of its most recent chat that has one
   const callChatId = isCommunity
     ? communityMembers?.find(({ peer: memberPeer }) => checkHasActiveCall(memberPeer))?.id
     : checkHasActiveCall(chat) ? chatId : undefined;
+  // The mark of a running video chat takes the avatar's corner, which the other badges give up meanwhile
+  const hasSubscriptionBadge = !isAvatarOnlineShown && !callChatId && Boolean(chat.subscriptionUntil);
+  const shouldShowAutoDeleteBadge = !isAvatarOnlineShown && !callChatId && !chat.subscriptionUntil
+    && Boolean(autoDeleteInfoText);
+  const avatarColorClassName = shouldShowAutoDeleteBadge
+    ? getPeerColorClass(getPeerColorKey(avatarPeer, true)!)
+    : undefined;
   const hasAvatarCornerBadge = isAvatarOnlineShown || Boolean(chat.subscriptionUntil)
     || shouldShowAutoDeleteBadge || Boolean(callChatId);
 
@@ -487,7 +490,7 @@ const Chat = ({
             size={isPreview ? 'medium' : 'large'}
             asMessageBubble={isMonoforum}
             withStory={!user?.isSelf && !isMonoforum}
-            withStoryGap={isAvatarOnlineShown || Boolean(chat.subscriptionUntil) || shouldShowAutoDeleteBadge}
+            withStoryGap={hasAvatarCornerBadge}
             storyGapPercent={shouldShowAutoDeleteBadge ? AUTO_DELETE_STORY_GAP_PERCENT : undefined}
             storyViewerOrigin={StoryViewerOrigin.ChatList}
             storyViewerMode="single-peer"
@@ -496,7 +499,7 @@ const Chat = ({
             <div
               className={buildClassName('avatar-online', 'avatar-badge', isAvatarOnlineShown && 'avatar-online-shown')}
             />
-            {!isAvatarOnlineShown && Boolean(chat.subscriptionUntil) && (
+            {hasSubscriptionBadge && (
               <StarIcon type="gold" className="avatar-badge avatar-subscription" size="adaptive" />
             )}
             {shouldShowAutoDeleteBadge && (
