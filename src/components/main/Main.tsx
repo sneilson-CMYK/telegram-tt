@@ -163,6 +163,23 @@ const EDITOR_BUNDLE_LOADING_DELAY_MS = 10000; // 10 sec
 
 let DEBUG_isLogged = false;
 
+// Keeps each joined call in its place, and gives a new call the first free place
+function updateGroupCallSlots(slots: (string | undefined)[], ids: string[] = []) {
+  const newSlots = slots.map((id) => (id && ids.includes(id) ? id : undefined));
+  ids.forEach((id) => {
+    if (newSlots.includes(id)) return;
+
+    const freeIndex = newSlots.indexOf(undefined);
+    if (freeIndex === -1) {
+      newSlots.push(id);
+    } else {
+      newSlots[freeIndex] = id;
+    }
+  });
+
+  return newSlots.some(Boolean) ? newSlots : [];
+}
+
 const Main = ({
   isMobile,
   chatId,
@@ -286,6 +303,11 @@ const Main = ({
   }
 
   const lang = useLang();
+
+  // Children are matched by their place, so each call's window keeps its place for as long as the call is joined.
+  // A window that moved up as another call was left would open anew.
+  const groupCallSlotsRef = useRef<(string | undefined)[]>([]);
+  groupCallSlotsRef.current = updateGroupCallSlots(groupCallSlotsRef.current, activeGroupCallIds);
 
   // Preload Calls bundle to initialize sounds for iOS
   useTimeout(() => {
@@ -668,7 +690,10 @@ const Main = ({
         customEmojiSetIds={openedCustomEmojiSetIds}
         onClose={handleCustomEmojiSetsModalClose}
       />
-      {activeGroupCallIds?.map((id) => <GroupCall key={id} groupCallId={id} />)}
+      {/* One element, so that what follows it stays in place as calls come and go */}
+      <div className="group-call-windows">
+        {groupCallSlotsRef.current.map((id) => (id ? <GroupCall key={id} groupCallId={id} /> : undefined))}
+      </div>
       <ActiveCallHeader isActive={Boolean(activeGroupCallIds?.length || isPhoneCallActive)} />
       <NewContactModal
         isOpen={Boolean(newContactUserId || newContactByPhoneNumber)}

@@ -81,6 +81,8 @@ const conferenceMessageKeys = new Set<string>();
 // The key chain of the conference call that is joined or being created
 let conferenceChain: ConferenceChain | undefined;
 let lastConferenceRejoinTime = 0;
+// The audio of the joins that are being connected or are connected
+const connectedAudios = new WeakSet<object>();
 // The conference call that is being connected to or is connected to: it is not connected to a second time
 let connectedConferenceCallId: string | undefined;
 
@@ -157,7 +159,8 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
     setGlobal(global);
   }
 
-  if (isLastCall) actions.afterHangUp();
+  // Unless a call was joined meanwhile
+  if (isLastCall && !selectHasActiveGroupCall(global)) actions.afterHangUp();
 
   if (!rejoin) return;
 
@@ -167,7 +170,7 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   });
 
   // The window of a call that is joined again may never have closed, and then it does not connect by itself
-  if (isConference && rejoin.id === groupCallId) {
+  if (rejoin.id === groupCallId || (!rejoin.id && rejoin.chatId && rejoin.chatId === groupCall.chatId)) {
     global = getGlobal();
     for (let i = 0; i < REJOIN_CHECKS && !selectIsGroupCallActive(global, groupCallId); i++) {
       await pause(REJOIN_CHECK_INTERVAL);
@@ -351,7 +354,8 @@ addActionHandler('connectToGroupCall', async (global, actions, payload): Promise
   }
 
   const audio = getGroupCallAudio(groupCallId);
-  if (!audio) return;
+  // Each join has its own audio, and is connected once: the call's window asks again when it opens anew
+  if (!audio || connectedAudios.has(audio)) return;
 
   const { currentUserId } = global;
 
@@ -370,6 +374,7 @@ addActionHandler('connectToGroupCall', async (global, actions, payload): Promise
   }
 
   // Before anything is awaited, so that the call is not connected to twice
+  connectedAudios.add(audio);
   if (groupCall.isConference) connectedConferenceCallId = groupCall.id;
   const e2e = groupCall.isConference ? await import('../../../lib/tde2e/e2eCall') : undefined;
   if (e2e && !e2e.IS_E2E_CALL_SUPPORTED) {

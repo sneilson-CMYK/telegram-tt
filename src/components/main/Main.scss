@@ -313,3 +313,8 @@
     }
   }
 }
+
+// Holds the windows of the joined calls, which show elsewhere
+.group-call-windows {
+  display: contents;
+}

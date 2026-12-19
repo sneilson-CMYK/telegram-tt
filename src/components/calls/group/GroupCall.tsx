@@ -32,6 +32,7 @@ import {
   selectGroupCall,
   selectGroupCallParticipant,
   selectIsAdminInGroupCall,
+  selectIsGroupCallActive,
 } from '../../../global/selectors/calls';
 import { selectThreadReadState } from '../../../global/selectors/threads';
 import { IS_DOCUMENT_PICTURE_IN_PICTURE_SUPPORTED } from '../../../util/browser/windowEnvironment';
@@ -138,6 +139,8 @@ export type OwnProps = {
 type StateProps = {
   // The main page shows this call's window, see `shownGroupCallId`
   isShownInPage: boolean;
+  // The main page shows the window of another joined call
+  isOtherCallShownInPage: boolean;
   connectionState: GroupCallConnectionState;
   title?: string;
   meParticipant?: TypeGroupCallParticipant;
@@ -167,6 +170,7 @@ let detachedWindowsCount = 0;
 const GroupCall = ({
   groupCallId,
   isShownInPage,
+  isOtherCallShownInPage,
   connectionState,
   participantsCount = 0,
   title,
@@ -411,8 +415,14 @@ const GroupCall = ({
   const [isRejoining, setIsRejoining] = useState(() => checkIsCallRejoining(groupCallId));
   const [canRejoinByItself, setCanRejoinByItself] = useState(true);
 
+  // The connection still shows as failed for a moment after it is asked to be joined again
+  const isRejoinPendingRef = useRef(false);
+
   const rejoin = useLastCallback((isAuto?: boolean) => {
     markCallRejoining(groupCallId, Boolean(isAuto));
+    isRejoinPendingRef.current = true;
+    // The window may stay as it is, and then nothing else takes the notice and its timer away
+    setIsConnectionLost(false);
     setIsRejoining(true);
     leaveGroupCall({
       groupCallId,
@@ -435,9 +445,11 @@ const GroupCall = ({
     }
 
     if (connectionState === 'failed') {
-      setIsConnectionLost(true);
+      if (!isRejoinPendingRef.current) setIsConnectionLost(true);
       return undefined;
     }
+
+    isRejoinPendingRef.current = false;
 
     // A rejoin that does not get through is given up on like a reconnection
     if (connectionState !== 'reconnecting' && !(connectionState === 'connecting' && isRejoining)) return undefined;
@@ -637,8 +649,9 @@ const GroupCall = ({
 
     if (state === 'none') return;
     popOutStateRef.current = 'none';
-    if (!isLeaving && !isShownInPage) toggleGroupCallPanel({ groupCallId, force: false });
-  }, [groupCallId, isPoppedOut, isShownInPage, isLeaving, closeCallWindow]);
+    // Its window was closed: it comes back to the main page, unless that shows another call, and then it has its bar
+    if (!isLeaving && !isShownInPage && !isOtherCallShownInPage) toggleGroupCallPanel({ groupCallId, force: false });
+  }, [groupCallId, isPoppedOut, isShownInPage, isOtherCallShownInPage, isLeaving, closeCallWindow]);
 
   const handleCloseAnimationEnd = useLastCallback(() => {
     if (!isLeaving) return;
@@ -859,6 +872,7 @@ const GroupCall = ({
     handleGridWheel,
   } = useGroupCallVideoLayout({
     groupCallId,
+    isHidden: !isOpen,
     primaryContainerRef: primaryVideoContainerRef,
     gridContainerRef: gridVideoContainerRef,
     secondaryContainerRef: secondaryVideoContainerRef,
@@ -2002,6 +2016,8 @@ export default memo(withGlobal<OwnProps>(
       participantsCount,
       meParticipant: selectGroupCallParticipant(global, groupCallId, global.currentUserId!),
       isShownInPage: shownGroupCallId === groupCallId && !isCallPanelVisible,
+      isOtherCallShownInPage: Boolean(shownGroupCallId) && shownGroupCallId !== groupCallId && !isCallPanelVisible
+        && selectIsGroupCallActive(global, shownGroupCallId),
       isAdmin: selectIsAdminInGroupCall(global, groupCallId),
       participants,
       canInvite: selectCanInviteToGroupCall(global, groupCallId),

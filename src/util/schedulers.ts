@@ -93,6 +93,17 @@ export function rafPromise() {
 
 const FAST_RAF_TIMEOUT_FALLBACK_MS = 35; // < 30 FPS
 
+// The app's own windows of the system, which keep rendering while the main window is hidden or minimized
+const frameWindows = new Set<Window>();
+
+export function addFrameWindow(frameWindow: Window) {
+  frameWindows.add(frameWindow);
+
+  return () => {
+    frameWindows.delete(frameWindow);
+  };
+}
+
 let fastRafCallbacks: Set<NoneToVoidFunction> | undefined;
 let fastRafFallbackCallbacks: Set<NoneToVoidFunction> | undefined;
 let fastRafFallbackTimeout: number | undefined;
@@ -112,6 +123,9 @@ export function fastRaf(callback: NoneToVoidFunction, withTimeoutFallback = fals
       // A hidden opener keeps its frame queued, so the losing frame must not retain the callbacks
       cancelAnimationFrame(mainFrameId);
       if (pictureInPictureFrameId !== undefined) pictureInPictureWindow!.cancelAnimationFrame(pictureInPictureFrameId);
+      ownWindowFrames.forEach(([frameWindow, frameId]) => {
+        if (!frameWindow.closed) frameWindow.cancelAnimationFrame(frameId);
+      });
 
       fastRafCallbacks = undefined;
       fastRafFallbackCallbacks = undefined;
@@ -127,6 +141,10 @@ export function fastRaf(callback: NoneToVoidFunction, withTimeoutFallback = fals
     const mainFrameId = requestAnimationFrame(runCallbacks);
     // The visible PiP window keeps rendering when the opener's animation frames are suspended
     const pictureInPictureFrameId = pictureInPictureWindow?.requestAnimationFrame(runCallbacks);
+    // And so do the other windows of the app's own
+    const ownWindowFrames = Array.from(frameWindows)
+      .filter((frameWindow) => !frameWindow.closed)
+      .map((frameWindow) => [frameWindow, frameWindow.requestAnimationFrame(runCallbacks)] as const);
   } else {
     fastRafCallbacks.add(callback);
   }

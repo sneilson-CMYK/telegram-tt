@@ -1,4 +1,5 @@
 import { getPageBackgroundColor, mirrorDocument } from '../../../../util/documentPictureInPicture';
+import { addFrameWindow } from '../../../../util/schedulers';
 
 // A window of the system, which can be put anywhere on the screen or on another screen
 export type OwnWindow = {
@@ -31,6 +32,8 @@ export function openOwnWindow(
   if (containerClassName) container.className = containerClassName;
   newDocument.body.appendChild(container);
   const { ready, cleanup } = mirrorDocument(newWindow, getPageBackgroundColor(), true);
+  // The window keeps rendering while the main window is hidden or minimized
+  const removeFrameWindow = addFrameWindow(newWindow);
 
   let isClosed = false;
   const release = () => {
@@ -38,6 +41,7 @@ export function openOwnWindow(
 
     isClosed = true;
     cleanup();
+    removeFrameWindow();
     newWindow.removeEventListener('pagehide', release);
     window.removeEventListener('pagehide', close);
     onClose();

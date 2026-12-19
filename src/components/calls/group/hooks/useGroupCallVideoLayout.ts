@@ -98,6 +98,7 @@ const EMPTY_REGIONS: VideoRegions = { stageStyle: HIDDEN_REGION_STYLE, gridStyle
 
 export default function useGroupCallVideoLayout({
   groupCallId,
+  isHidden,
   primaryContainerRef,
   gridContainerRef,
   secondaryContainerRef,
@@ -113,6 +114,8 @@ export default function useGroupCallVideoLayout({
   isDataSaver,
 }: {
   groupCallId: string;
+  // The call window is not open anywhere, as when the call waits in its bar
+  isHidden?: boolean;
   primaryContainerRef: ElementRef<HTMLDivElement>;
   gridContainerRef: ElementRef<HTMLDivElement>;
   secondaryContainerRef: ElementRef<HTMLDivElement>;
@@ -154,6 +157,8 @@ export default function useGroupCallVideoLayout({
   }, [prevVideoParticipants, videoParticipants]);
 
   const updateVideoQualities = useLastCallback(() => {
+    if (isHidden) return;
+
     const gridContainer = gridContainerRef.current;
     const scrollLeft = gridContainer?.scrollLeft || 0;
     const viewportWidth = gridContainer?.clientWidth || 0;
@@ -425,6 +430,15 @@ export default function useGroupCallVideoLayout({
     regions.isGridScrollable,
   ]);
   useEffect(updateVideoQualities, [updateVideoQualities, magnifiedVideo, isDataSaver]);
+  // A window that is not open shows no video, so none is asked for until it opens again
+  useEffect(() => {
+    if (isHidden) {
+      window.clearTimeout(offscreenTimeoutRef.current);
+      setGroupCallVideoHeights(groupCallId, {});
+    } else {
+      recalculateLayout();
+    }
+  }, [isHidden, groupCallId, recalculateLayout]);
   useEffect(() => () => {
     window.clearTimeout(offscreenTimeoutRef.current);
   }, []);
