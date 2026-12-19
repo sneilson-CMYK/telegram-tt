@@ -202,6 +202,16 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   });
 });
 
+addActionHandler('leaveAllGroupCalls', (global, actions, payload): ActionReturnType => {
+  const { isPageUnload, tabId = getCurrentTabId() } = payload || {};
+
+  if (checkIsConferenceCallStarting()) leaveUncreatedConferenceCall(actions);
+
+  global.groupCalls.activeGroupCallIds.forEach((groupCallId) => {
+    actions.leaveGroupCall({ groupCallId, isPageUnload, tabId });
+  });
+});
+
 addActionHandler('toggleGroupCallVideo', async (global, actions, payload): Promise<void> => {
   const { groupCallId, tabId = getCurrentTabId() } = payload;
   const groupCall = selectGroupCall(global, groupCallId);

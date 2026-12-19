@@ -15,7 +15,12 @@ const autoRejoinTimesByCallId = new Map<string, number[]>();
 export function markCallRejoining(callId: string, isAuto: boolean) {
   const now = Date.now();
   rejoinStartTimes.set(callId, now);
-  if (isAuto) autoRejoinTimesByCallId.set(callId, [...(autoRejoinTimesByCallId.get(callId) || []), now]);
+  if (isAuto) {
+    autoRejoinTimesByCallId.set(callId, [...(autoRejoinTimesByCallId.get(callId) || []), now]);
+  } else {
+    // The Rejoin button starts the count anew
+    autoRejoinTimesByCallId.delete(callId);
+  }
 }
 
 export function checkIsCallRejoining(callId: string) {
