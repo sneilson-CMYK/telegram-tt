@@ -890,6 +890,14 @@ export function leaveGroupCall(callId: string) {
     });
   }
 
+  // A call that is joined again at once goes on asking for the video it showed
+  if (state.requestedVideoHeights) {
+    pendingVideoHeights.set(state.callId, {
+      requestedVideoHeights: state.requestedVideoHeights,
+      serializedRequestedVideoHeights: state.serializedRequestedVideoHeights,
+    });
+  }
+
   // What is still running for the call tells nothing anymore
   state.isLeft = true;
   state.onUpdate = undefined;

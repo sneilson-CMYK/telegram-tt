@@ -410,7 +410,7 @@ const GroupCall = ({
   }, [connectionState, groupCallId]);
 
   // A lost connection is joined again: when it has failed, or has been reconnecting for too long. The call window
-  // mounts anew then, and tells from `checkIsCallRejoining` that it is a rejoin.
+  // stays as it is meanwhile. A window that does open anew tells from `checkIsCallRejoining` that it is a rejoin.
   const [isConnectionLost, setIsConnectionLost] = useState(false);
   const [isRejoining, setIsRejoining] = useState(() => checkIsCallRejoining(groupCallId));
   const [canRejoinByItself, setCanRejoinByItself] = useState(true);
@@ -437,6 +437,7 @@ const GroupCall = ({
   useEffect(() => {
     if (connectionState === 'connected') {
       setIsConnectionLost(false);
+      setCanRejoinByItself(true);
       if (isRejoining) {
         clearCallRejoining(groupCallId);
         setIsRejoining(false);
@@ -465,7 +466,10 @@ const GroupCall = ({
     if (!isConnectionLost) return undefined;
 
     if (!canAutoRejoin(groupCallId)) {
+      // The rejoins by themselves are over, so the notice asks for the Rejoin button
       setCanRejoinByItself(false);
+      setIsRejoining(false);
+      clearCallRejoining(groupCallId);
       return undefined;
     }
 

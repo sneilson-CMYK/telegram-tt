@@ -641,6 +641,11 @@ function bindGroupCallAudio(groupCallId: string, audio: GroupCallAudio) {
   audioByGroupCallId.set(groupCallId, audio);
 }
 
+// A call that is joined again in place gets new audio, as a join does
+export function renewGroupCallAudio(groupCallId: string) {
+  bindGroupCallAudio(groupCallId, createGroupCallAudio());
+}
+
 export function getGroupCallAudio(groupCallId: string) {
   return audioByGroupCallId.get(groupCallId);
 }

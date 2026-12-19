@@ -24,7 +24,6 @@ import { logDebugMessage } from '../../../util/debugConsole';
 import { buildEmojiFingerprint } from '../../../util/emojiFingerprint';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { EMOJI_DATA, EMOJI_OFFSETS } from '../../../util/phoneCallEmojiConstants';
-import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { getConferenceCallLinkSlug, UNCREATED_CONFERENCE_CALL_ID } from '../../helpers/calls';
@@ -52,7 +51,7 @@ import {
 } from '../../selectors/calls';
 import {
   changeGroupCallAudioId, checkIsConferenceCallStarting, getGroupCallAudio, removeGroupCallAudio,
-  stopGroupCallConnectingSound,
+  renewGroupCallAudio, stopGroupCallConnectingSound,
 } from '../ui/calls';
 import { loadFullChat } from './chats';
 
@@ -63,8 +62,6 @@ const HANG_UP_UI_DELAY = 500;
 const CONFERENCE_EMOJI_HASH_SIZE = 32;
 // A conference call that one loses again this soon after joining it again by itself is left
 const CONFERENCE_REJOIN_INTERVAL = 60000;
-const REJOIN_CHECK_INTERVAL = 100;
-const REJOIN_CHECKS = 50;
 const CONFERENCE_FORBIDDEN_ERRORS = new Set(['GROUPCALL_FORBIDDEN', 'GROUPCALL_INVALID']);
 const USER_ALREADY_PARTICIPANT_ERROR = 'USER_ALREADY_PARTICIPANT';
 // An invitation that the server neither took nor refused with an error
@@ -81,6 +78,8 @@ const conferenceMessageKeys = new Set<string>();
 // The key chain of the conference call that is joined or being created
 let conferenceChain: ConferenceChain | undefined;
 let lastConferenceRejoinTime = 0;
+// The calls that are being joined again in place, each with what tells its rejoin from a later one
+const groupCallRejoins = new Map<string, object>();
 // The audio of the joins that are being connected or are connected
 const connectedAudios = new WeakSet<object>();
 // The conference call that is being connected to or is connected to: it is not connected to a second time
@@ -103,6 +102,20 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   const groupCall = selectGroupCall(global, groupCallId);
   if (!groupCall || !selectIsGroupCallActive(global, groupCallId)) return;
 
+  // A call that is joined again stays among the joined calls, so that its window stays as it is and where it is. Its
+  // connection is left and made anew.
+  const isRejoinInPlace = rejoin ? (
+    rejoin.id === groupCallId || (!rejoin.id && Boolean(rejoin.chatId) && rejoin.chatId === groupCall.chatId)
+  ) : false;
+  if (groupCallRejoins.has(groupCallId)) {
+    // One rejoin at a time. The connection that is left for it tells that it is gone, which is no reason to leave.
+    if (isRejoinInPlace || isFromLibrary) return;
+    // The call is left for good while it is being joined again
+    groupCallRejoins.delete(groupCallId);
+  }
+  const rejoinToken = isRejoinInPlace ? {} : undefined;
+  if (rejoinToken) groupCallRejoins.set(groupCallId, rejoinToken);
+
   const { isConference } = groupCall;
   if (isConference) {
     conferenceChain?.stop();
@@ -119,11 +132,13 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
     connectionState: 'disconnected',
     e2eEmoji: undefined,
     messages: shouldClearMessages ? undefined : groupCall.messages,
-  }, undefined, groupCall.participantsCount - 1);
-  global = removeActiveGroupCall(global, groupCallId);
-  // The other calls stay where they are: in their own windows or in the bar
-  if (selectTabState(global, tabId).shownGroupCallId === groupCallId) {
-    global = updateTabState(global, { shownGroupCallId: undefined, isCallPanelVisible: undefined }, tabId);
+  }, undefined, isRejoinInPlace ? undefined : groupCall.participantsCount - 1);
+  if (!isRejoinInPlace) {
+    global = removeActiveGroupCall(global, groupCallId);
+    // The other calls stay where they are: in their own windows or in the bar
+    if (selectTabState(global, tabId).shownGroupCallId === groupCallId) {
+      global = updateTabState(global, { shownGroupCallId: undefined, isCallPanelVisible: undefined }, tabId);
+    }
   }
   const isLastCall = !selectHasActiveGroupCall(global);
   setGlobal(global);
@@ -164,32 +179,26 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
 
   if (!rejoin) return;
 
+  if (rejoinToken) {
+    // Unless the call was left for good meanwhile, or is joined again once more
+    if (groupCallRejoins.get(groupCallId) !== rejoinToken) return;
+    groupCallRejoins.delete(groupCallId);
+    if (!selectIsGroupCallActive(global, groupCallId)) return;
+
+    renewGroupCallAudio(groupCallId);
+    global = updateGroupCall(global, groupCallId, {
+      connectionState: 'connecting',
+      inviteHash: rejoin.inviteHash,
+      localJoinAsId: undefined,
+    });
+    setGlobal(global);
+    actions.connectToGroupCall({ groupCallId, tabId });
+    return;
+  }
+
   actions.requestMasterAndJoinGroupCall({
     ...rejoin,
     tabId,
-  });
-
-  // The window of a call that is joined again may never have closed, and then it does not connect by itself
-  if (rejoin.id === groupCallId || (!rejoin.id && rejoin.chatId && rejoin.chatId === groupCall.chatId)) {
-    global = getGlobal();
-    for (let i = 0; i < REJOIN_CHECKS && !selectIsGroupCallActive(global, groupCallId); i++) {
-      await pause(REJOIN_CHECK_INTERVAL);
-      global = getGlobal();
-    }
-
-    if (selectIsGroupCallActive(global, groupCallId)) {
-      actions.connectToGroupCall({ groupCallId, tabId });
-    }
-  }
-});
-
-addActionHandler('leaveAllGroupCalls', (global, actions, payload): ActionReturnType => {
-  const { isPageUnload, tabId = getCurrentTabId() } = payload || {};
-
-  if (checkIsConferenceCallStarting()) leaveUncreatedConferenceCall(actions);
-
-  global.groupCalls.activeGroupCallIds.forEach((groupCallId) => {
-    actions.leaveGroupCall({ groupCallId, isPageUnload, tabId });
   });
 });
 
