@@ -134,7 +134,7 @@ export function buildApiGroupCall(groupCall: GramJs.TypeGroupCall): ApiGroupCall
 
   const {
     version, participantsCount, streamDcId, scheduleDate, canChangeJoinMuted, joinMuted, canStartVideo,
-    scheduleStartSubscribed, messagesEnabled,
+    scheduleStartSubscribed, messagesEnabled, conference, creator, inviteLink,
   } = groupCall;
 
   return {
@@ -151,6 +151,9 @@ export function buildApiGroupCall(groupCall: GramJs.TypeGroupCall): ApiGroupCall
     canStartVideo,
     scheduleStartSubscribed,
     areMessagesEnabled: messagesEnabled,
+    isConference: conference,
+    isCreator: creator,
+    inviteLink,
     participants: {},
   };
 }

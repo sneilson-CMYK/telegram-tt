@@ -120,6 +120,17 @@ export interface ApiMessageActionPhoneCall extends ActionMediaType {
   duration?: number;
 }
 
+// An invitation to a conference call, or how it went
+export interface ApiMessageActionConferenceCall extends ActionMediaType {
+  type: 'conferenceCall';
+  isMissed?: true;
+  isActive?: true;
+  isVideo?: true;
+  callId: string;
+  duration?: number;
+  otherParticipantIds?: string[];
+}
+
 export interface ApiMessageActionScreenshotTaken extends ActionMediaType {
   type: 'screenshotTaken';
 }
@@ -465,6 +476,7 @@ export type ApiMessageAction = ApiMessageActionUnsupported | ApiMessageActionCha
   | ApiMessageActionHistoryClear | ApiMessageActionSetMessagesTtl
   | ApiMessageActionSetChatTheme | ApiMessageActionSetChatWallpaper
   | ApiMessageActionGameScore | ApiMessageActionPaymentSent | ApiMessageActionPhoneCall
+  | ApiMessageActionConferenceCall
   | ApiMessageActionScreenshotTaken | ApiMessageActionCustomAction | ApiMessageActionBotAllowed
   | ApiMessageActionBoostApply | ApiMessageActionContactSignUp | ApiMessageActionExpiredContent
   | ApiMessageActionRequestedPeer | ApiMessageActionManagedBotCreated

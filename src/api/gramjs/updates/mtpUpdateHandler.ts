@@ -1118,6 +1118,27 @@ export function updater(update: Update) {
         messageIds: update.messages,
       });
     }
+  } else if (update instanceof GramJs.UpdateGroupCallChainBlocks) {
+    const groupCallId = getGroupCallId(update.call);
+    if (groupCallId) {
+      sendApiUpdate({
+        '@type': 'updateGroupCallChainBlocks',
+        groupCallId,
+        subChainId: update.subChainId,
+        blocks: update.blocks.map(serializeBytes),
+        nextOffset: update.nextOffset,
+      });
+    }
+  } else if (update instanceof GramJs.UpdateGroupCallEncryptedMessage) {
+    const groupCallId = getGroupCallId(update.call);
+    if (groupCallId) {
+      sendApiUpdate({
+        '@type': 'updateGroupCallEncryptedMessage',
+        groupCallId,
+        fromId: getApiChatIdFromMtpPeer(update.fromId),
+        encryptedMessage: serializeBytes(update.encryptedMessage),
+      });
+    }
   } else if (update instanceof GramJs.UpdatePendingJoinRequests) {
     sendApiUpdate({
       '@type': 'updatePendingJoinRequests',

@@ -1749,6 +1749,9 @@ export interface LangPair {
   'ActionPinnedMediaGiveaway': undefined;
   'ActionPinnedMediaGiveawayResults': undefined;
   'ActionGroupCallStartedChannel': undefined;
+  'ActionConferenceCall': undefined;
+  'ActionConferenceCallActive': undefined;
+  'ActionConferenceCallMissed': undefined;
   'ActionExpiredVoice': undefined;
   'ActionExpiredVideo': undefined;
   'ActionChannelJoinedYou': undefined;
@@ -3549,6 +3552,7 @@ export interface LangPair {
   'VoiceChatJoinFailed': undefined;
   'LiveStreamUnsupported': undefined;
   'GroupCallsUnsupported': undefined;
+  'ConferenceCallUnsupported': undefined;
   'MiniAppQrScanUnsupported': undefined;
   'PageTitleInactive': undefined;
   'SettingsKeywordsChatBackground': undefined;
@@ -4409,6 +4413,9 @@ export interface LangPairWithVariables<V = LangVariable> {
   };
   'ActionGroupCallFinishedGroup': {
     'from': V;
+    'duration': V;
+  };
+  'ActionConferenceCallEnded': {
     'duration': V;
   };
   'ActionAddUser': {
@@ -7492,6 +7499,7 @@ export interface LangKeyGroups {
   'duration': {
     keys:
       | 'ActionGroupCallFinishedChannel'
+      | 'ActionConferenceCallEnded'
       | 'ActionGiftPremiumDuration'
       | 'BoostingTelegramPremiumFor';
     variables: 'duration';

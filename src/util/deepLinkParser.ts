@@ -15,7 +15,7 @@ export type DeepLinkMethod = 'resolve' | 'login' | 'passport' | 'settings' | 'jo
   'setlanguage' | 'addtheme' | 'addstyle' | 'confirmphone' | 'socks' | 'proxy' | 'privatepost' | 'bg' | 'share' |
   'msg' | 'msg_url' | 'invoice' | 'addlist' | 'boost' | 'giftcode' | 'message' | 'premium_offer' |
   'premium_multigift' | 'stars_topup' | 'nft' | 'stars' | 'ton' | 'stargift_auction' | 'premium' | 'oauth' |
-  'newbot' | 'contact' | typeof WALLET_SEND_LINK_DOMAIN;
+  'newbot' | 'contact' | 'call' | typeof WALLET_SEND_LINK_DOMAIN;
 
 interface PublicMessageLink {
   type: 'publicMessageLink';
@@ -127,6 +127,11 @@ interface GiftAuctionLink {
   slug: string;
 }
 
+interface ConferenceCallLink {
+  type: 'conferenceCallLink';
+  slug: string;
+}
+
 interface StarsModalLink {
   type: 'stars';
 }
@@ -180,6 +185,7 @@ type DeepLink =
   ChatBoostLink |
   GiftUniqueLink |
   GiftAuctionLink |
+  ConferenceCallLink |
   StarsModalLink |
   TonModalLink |
   SendGramsLink |
@@ -343,6 +349,8 @@ function parseTgLink(url: URL) {
       return buildGiftUniqueLink({ slug: queryParams.slug });
     case 'giftAuctionLink':
       return buildGiftAuctionLink({ slug: queryParams.slug });
+    case 'conferenceCallLink':
+      return buildConferenceCallLink({ slug: queryParams.slug });
     case 'stars':
       return { type: 'stars' } satisfies StarsModalLink;
     case 'ton':
@@ -486,6 +494,8 @@ function parseHttpLink(url: URL) {
         slug: pathParams[1],
       });
     }
+    case 'conferenceCallLink':
+      return buildConferenceCallLink({ slug: pathParams[1] });
     case 'sendGramsLink':
       return buildSendGramsLink({
         to: queryParams.to,
@@ -532,6 +542,7 @@ function getHttpDeepLinkType(
     if (method === 'boost') return 'chatBoostLink';
     if (method === 'nft') return 'giftUniqueLink';
     if (method === 'auction') return 'giftAuctionLink';
+    if (method === 'call') return 'conferenceCallLink';
     if (method === 'c') {
       if (queryParams.boost !== undefined) return 'chatBoostLink';
       return 'privateChannelLink';
@@ -621,6 +632,8 @@ function getTgDeepLinkType(
       return 'giftUniqueLink';
     case 'stargift_auction':
       return 'giftAuctionLink';
+    case 'call':
+      return 'conferenceCallLink';
     case 'stars':
       return 'stars';
     case 'ton':
@@ -901,6 +914,21 @@ function buildGiftAuctionLink(params: BuilderParams<GiftAuctionLink>): BuilderRe
 
   return {
     type: 'giftAuctionLink',
+    slug,
+  };
+}
+
+function buildConferenceCallLink(params: BuilderParams<ConferenceCallLink>): BuilderReturnType<ConferenceCallLink> {
+  const {
+    slug,
+  } = params;
+
+  if (!slug) {
+    return undefined;
+  }
+
+  return {
+    type: 'conferenceCallLink',
     slug,
   };
 }

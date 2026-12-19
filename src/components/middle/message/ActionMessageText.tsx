@@ -587,6 +587,14 @@ const ActionMessageText = ({
         return lang('ActionGroupCallStartedGroup', { from: senderLink }, { withNodes: true });
       }
 
+      case 'conferenceCall': {
+        const { isActive, isMissed, duration } = action;
+        if (isActive) return lang('ActionConferenceCallActive');
+        if (isMissed) return lang('ActionConferenceCallMissed');
+        if (duration) return lang('ActionConferenceCallEnded', { duration: formatShortDuration(lang, duration) });
+        return lang('ActionConferenceCall');
+      }
+
       case 'groupCallScheduled': {
         const { scheduleDate } = action;
         const formattedDate = formatDateTime(lang, secondsToDate(scheduleDate), { date: 'short', time: 'short' });

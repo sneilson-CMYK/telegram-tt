@@ -3,7 +3,7 @@ import { generateRandomBigInt, generateRandomInt32 } from '../../../lib/gramjs/H
 
 import type { JoinGroupCallPayload } from '../../../lib/vibecalls';
 import type {
-  ApiChat, ApiGroupCall, ApiPeer, ApiPhoneCall, ApiUser,
+  ApiChat, ApiGroupCall, ApiInputGroupCall, ApiPeer, ApiPhoneCall, ApiUser,
 } from '../../types';
 
 import { GROUP_CALL_PARTICIPANTS_LIMIT } from '../../../limits';
@@ -13,10 +13,11 @@ import {
   buildPhoneCall,
 } from '../apiBuilders/calls';
 import {
-  buildInputGroupCall, buildInputPeer, buildInputPhoneCall, buildInputUser, DEFAULT_PRIMITIVES,
+  buildInputGroupCall, buildInputPeer, buildInputPhoneCall, buildInputUser, buildMtpInt256, DEFAULT_PRIMITIVES,
 } from '../gramjsBuilders';
+import { deserializeBytes, serializeBytes } from '../helpers/misc';
 import { sendApiUpdate } from '../updates/apiUpdateEmitter';
-import { invokeRequest, invokeRequestBeacon } from './client';
+import { handleGramJsUpdate, invokeRequest, invokeRequestBeacon } from './client';
 
 const MAX_SIGNED_INT64 = (1n << 63n) - 1n;
 const UINT64_MOD = 1n << 64n;
@@ -35,7 +36,7 @@ function buildSignedLong(value: string) {
 export async function getGroupCall({
   call,
 }: {
-  call: Partial<ApiGroupCall>;
+  call: ApiInputGroupCall;
 }) {
   const result = await invokeRequest(new GramJs.phone.GetGroupCall({
     call: buildInputGroupCall(call),
@@ -209,10 +210,13 @@ export function leaveGroupCall({
   });
 }
 
+// A conference call is joined with one's public key and the chain block that adds one, as serialized bytes: the server
+// takes both or neither. Such a join throws the server error, so that it can be retried with a newer block.
 export async function joinGroupCall({
-  call, inviteHash, params, joinAs,
+  call, inviteHash, params, joinAs, publicKey, block,
 }: {
   call: ApiGroupCall; inviteHash?: string; params: JoinGroupCallPayload; joinAs?: ApiPeer;
+  publicKey?: string; block?: string;
 }) {
   const result = await invokeRequest(new GramJs.phone.JoinGroupCall({
     call: buildInputGroupCall(call),
@@ -223,9 +227,12 @@ export async function joinGroupCall({
       data: JSON.stringify(params),
     }),
     inviteHash,
+    publicKey: publicKey !== undefined ? buildMtpInt256(publicKey) : undefined,
+    block: block !== undefined ? deserializeBytes(block) : undefined,
   }), {
     shouldRetryOnTimeout: true,
     abortControllerGroup: 'call',
+    shouldThrow: block !== undefined,
   });
 
   if (!result) return undefined;
@@ -261,6 +268,149 @@ export async function createGroupCall({
   }
 
   return undefined;
+}
+
+// Without `params`, the call is only created, for its link. With them, it is joined at once as `joinGroupCall` joins
+// a conference call, with one's public key and the block that starts its chain.
+export async function createConferenceCall({
+  params, publicKey, block,
+}: {
+  params?: JoinGroupCallPayload; publicKey?: string; block?: string;
+}) {
+  const isJoining = params !== undefined;
+  const result = await invokeRequest(new GramJs.phone.CreateConferenceCall({
+    randomId: generateRandomInt32(),
+    join: isJoining || undefined,
+    muted: isJoining || undefined,
+    videoStopped: isJoining || undefined,
+    publicKey: publicKey !== undefined ? buildMtpInt256(publicKey) : undefined,
+    block: block !== undefined ? deserializeBytes(block) : undefined,
+    params: isJoining ? new GramJs.DataJSON({ data: JSON.stringify(params) }) : undefined,
+  }), {
+    shouldThrow: isJoining,
+  });
+
+  if (!(result instanceof GramJs.Updates)) return undefined;
+
+  const update = result.updates.find((u) => u instanceof GramJs.UpdateGroupCall);
+  return update instanceof GramJs.UpdateGroupCall ? buildApiGroupCall(update.call) : undefined;
+}
+
+// Returns the serialized blocks of a conference call's chain from `offset`, and the offset that follows them. The
+// server error, such as `GROUPCALL_FORBIDDEN` for one who is no longer in the call, is thrown.
+export async function fetchGroupCallChainBlocks({
+  call, subChainId, offset, limit,
+}: {
+  call: ApiGroupCall; subChainId: number; offset: number; limit: number;
+}) {
+  const result = await invokeRequest(new GramJs.phone.GetGroupCallChainBlocks({
+    call: buildInputGroupCall(call),
+    subChainId,
+    offset,
+    limit,
+  }), {
+    shouldThrow: true,
+    shouldIgnoreUpdates: true,
+  });
+
+  if (!result) return undefined;
+
+  let chainBlocksUpdate: GramJs.UpdateGroupCallChainBlocks | undefined;
+  if (result instanceof GramJs.UpdateShort) {
+    if (result.update instanceof GramJs.UpdateGroupCallChainBlocks) chainBlocksUpdate = result.update;
+  } else if ('updates' in result) {
+    chainBlocksUpdate = result.updates.find((update): update is GramJs.UpdateGroupCallChainBlocks => (
+      update instanceof GramJs.UpdateGroupCallChainBlocks
+    ));
+    result.updates = result.updates.filter((update) => update !== chainBlocksUpdate);
+  }
+
+  // The requested blocks are returned instead of going through the updates, as the rest of the result does
+  if (!chainBlocksUpdate || 'updates' in result) {
+    handleGramJsUpdate(result);
+  }
+
+  if (!chainBlocksUpdate) return undefined;
+
+  return {
+    blocks: chainBlocksUpdate.blocks.map(serializeBytes),
+    nextOffset: chainBlocksUpdate.nextOffset,
+  };
+}
+
+// Adds a serialized block to a conference call's chain. The server error, such as `CONF_WRITE_CHAIN_INVALID` for a block
+// that does not follow the last one, is thrown.
+export function sendConferenceCallBroadcast({
+  call, block,
+}: {
+  call: ApiGroupCall; block: string;
+}) {
+  return invokeRequest(new GramJs.phone.SendConferenceCallBroadcast({
+    call: buildInputGroupCall(call),
+    block: deserializeBytes(block),
+  }), {
+    shouldReturnTrue: true,
+    shouldThrow: true,
+  });
+}
+
+// Removes users from a conference call with the serialized chain block that removes them: with `isOnlyLeft`, the ones
+// who have left it, with `isKick`, the ones still in it. The server error is thrown, as for `sendConferenceCallBroadcast`.
+export function deleteConferenceCallParticipants({
+  call, ids, block, isOnlyLeft, isKick,
+}: {
+  call: ApiGroupCall; ids: string[]; block: string; isOnlyLeft?: boolean; isKick?: boolean;
+}) {
+  return invokeRequest(new GramJs.phone.DeleteConferenceCallParticipants({
+    call: buildInputGroupCall(call),
+    ids: ids.map((id) => BigInt(id)),
+    block: deserializeBytes(block),
+    onlyLeft: isOnlyLeft || undefined,
+    kick: isKick || undefined,
+  }), {
+    shouldReturnTrue: true,
+    shouldThrow: true,
+  });
+}
+
+export function inviteConferenceCallParticipant({
+  call, user, isVideo,
+}: {
+  call: ApiGroupCall; user: ApiUser; isVideo?: boolean;
+}) {
+  return invokeRequest(new GramJs.phone.InviteConferenceCallParticipant({
+    call: buildInputGroupCall(call),
+    userId: buildInputUser(user.id, user.accessHash),
+    video: isVideo || undefined,
+  }), {
+    shouldReturnTrue: true,
+  });
+}
+
+export function declineConferenceCallInvite({
+  messageId,
+}: {
+  messageId: number;
+}) {
+  return invokeRequest(new GramJs.phone.DeclineConferenceCallInvite({
+    msgId: messageId,
+  }), {
+    shouldReturnTrue: true,
+  });
+}
+
+// Sends a serialized message, encrypted for the participants of a conference call, to each of them
+export function sendGroupCallEncryptedMessage({
+  call, encryptedMessage,
+}: {
+  call: ApiGroupCall; encryptedMessage: string;
+}) {
+  return invokeRequest(new GramJs.phone.SendGroupCallEncryptedMessage({
+    call: buildInputGroupCall(call),
+    encryptedMessage: deserializeBytes(encryptedMessage),
+  }), {
+    shouldReturnTrue: true,
+  });
 }
 
 export function joinGroupCallPresentation({

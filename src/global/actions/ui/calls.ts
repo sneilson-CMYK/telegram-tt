@@ -1,4 +1,4 @@
-import type { ApiGroupCall } from '../../../api/types';
+import type { ApiGroupCall, ApiInputGroupCall } from '../../../api/types';
 import type { CallSound } from '../../../types';
 import type { RequiredGlobalActions } from '../../index';
 import type {
@@ -93,7 +93,7 @@ export function initializeSounds() {
   };
 }
 
-async function fetchGroupCall<T extends GlobalState>(global: T, groupCall: Partial<ApiGroupCall>) {
+async function fetchGroupCall<T extends GlobalState>(global: T, groupCall: ApiInputGroupCall) {
   if (selectIsCurrentUserFrozen(global)) return undefined;
   const result = await callApi('getGroupCall', {
     call: groupCall,
@@ -103,11 +103,12 @@ async function fetchGroupCall<T extends GlobalState>(global: T, groupCall: Parti
 
   global = getGlobal();
 
-  const existingGroupCall = selectGroupCall(global, groupCall.id!);
+  const { id } = result.groupCall;
+  const existingGroupCall = selectGroupCall(global, id);
 
   global = updateGroupCall(
     global,
-    groupCall.id!,
+    id,
     omit(result.groupCall, ['connectionState']),
     undefined,
     existingGroupCall?.isLoaded ? undefined : result.groupCall.participantsCount,
@@ -218,6 +219,20 @@ addActionHandler('joinVoiceChatByLink', async (global, actions, payload): Promis
       tabId,
     });
   }
+});
+
+addActionHandler('joinConferenceCallByLink', async (global, actions, payload): Promise<void> => {
+  const { slug, tabId = getCurrentTabId() } = payload;
+
+  const groupCall = await fetchGroupCall(global, { slug });
+  if (!groupCall) return;
+
+  global = getGlobal();
+  global = updateGroupCall(global, groupCall.id, { slug });
+  setGlobal(global);
+
+  // TODO(e2e): Join the call once encrypted group calls are supported
+  actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
 });
 
 addActionHandler('requestMasterAndJoinGroupCall', (global, actions, payload): ActionReturnType => {

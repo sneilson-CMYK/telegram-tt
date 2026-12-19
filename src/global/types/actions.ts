@@ -3015,6 +3015,9 @@ export interface ActionPayloads {
     username: string;
     inviteHash: string;
   } & WithTabId;
+  joinConferenceCallByLink: {
+    slug: string;
+  } & WithTabId;
   createGroupCallInviteLink: WithTabId | undefined;
 
   loadMoreGroupCallParticipants: undefined;

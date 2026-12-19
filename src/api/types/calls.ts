@@ -43,6 +43,12 @@ export interface ApiGroupCall {
   scheduleDate?: number;
   version: number;
   inviteHash?: string;
+  // An end-to-end encrypted call of its participants, with no chat of its own
+  isConference?: true;
+  isCreator?: true;
+  inviteLink?: string;
+  // The slug of the link the conference call was opened by
+  slug?: string;
 
   nextOffset?: string;
   localSource?: number;
@@ -51,6 +57,10 @@ export interface ApiGroupCall {
   connectionState: GroupCallConnectionState;
   isSpeakerDisabled?: boolean;
 }
+
+// A call as the server is asked about it: by its id, by the slug of its link or by the message that invites to it
+export type ApiInputGroupCall = Pick<ApiGroupCall, 'id' | 'accessHash'> | { slug: string }
+  | { inviteMessageId: number };
 
 export interface ApiPhoneCall {
   state?: 'active' | 'waiting' | 'discarded' | 'requested' | 'accepted' | 'requesting';

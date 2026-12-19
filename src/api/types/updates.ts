@@ -754,6 +754,23 @@ export type ApiDeleteGroupCallMessages = {
   messageIds: number[];
 };
 
+// Blocks of a conference call's chain, as serialized bytes, that end before `nextOffset`
+export type ApiUpdateGroupCallChainBlocks = {
+  '@type': 'updateGroupCallChainBlocks';
+  groupCallId: string;
+  subChainId: number;
+  blocks: string[];
+  nextOffset: number;
+};
+
+export type ApiUpdateGroupCallEncryptedMessage = {
+  '@type': 'updateGroupCallEncryptedMessage';
+  groupCallId: string;
+  fromId: string;
+  // Serialized bytes
+  encryptedMessage: string;
+};
+
 export type ApiUpdatePendingJoinRequests = {
   '@type': 'updatePendingJoinRequests';
   chatId: string;
@@ -1117,7 +1134,7 @@ export type ApiUpdate = (
   ApiUpdateGroupCallParticipants | ApiUpdateGroupCallMessage | ApiDeleteGroupCallMessages |
   ApiUpdateGroupCallConnection | ApiUpdateGroupCall | ApiUpdateGroupCallStreams |
   ApiUpdateGroupCallConnectionState | ApiUpdateGroupCallLeavePresentation | ApiUpdateGroupCallChatId |
-  ApiUpdateGroupCallVideoActivity |
+  ApiUpdateGroupCallVideoActivity | ApiUpdateGroupCallChainBlocks | ApiUpdateGroupCallEncryptedMessage |
   ApiUpdatePendingJoinRequests | ApiUpdatePaymentStateCompleted |
   ApiUpdatePhoneCall | ApiUpdatePhoneCallSignalingData | ApiUpdatePhoneCallMediaState |
   ApiUpdatePhoneCallConnectionState | ApiUpdateBotMenuButton | ApiUpdateTranscribedAudio | ApiUpdateUserEmojiStatus |

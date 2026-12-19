@@ -13,8 +13,8 @@ import type {
   ApiDocument,
   ApiEmojiStatusType,
   ApiFormattedText,
-  ApiGroupCall,
   ApiInputAiComposeTone,
+  ApiInputGroupCall,
   ApiInputPrivacyRules,
   ApiInputReplyInfo,
   ApiInputStorePaymentPurpose,
@@ -723,11 +723,25 @@ export function buildMtpPeerId(id: string, type: 'user' | 'chat' | 'channel') {
   return n * -1n;
 }
 
-export function buildInputGroupCall(groupCall: Partial<ApiGroupCall>) {
-  return new GramJs.InputGroupCall({
-    id: BigInt(groupCall.id!),
-    accessHash: BigInt(groupCall.accessHash!),
-  });
+// A call with its id is addressed by it, even if it was opened by a link
+export function buildInputGroupCall(groupCall: ApiInputGroupCall) {
+  if ('id' in groupCall) {
+    return new GramJs.InputGroupCall({
+      id: BigInt(groupCall.id),
+      accessHash: BigInt(groupCall.accessHash),
+    });
+  }
+
+  if ('slug' in groupCall) {
+    return new GramJs.InputGroupCallSlug({ slug: groupCall.slug });
+  }
+
+  return new GramJs.InputGroupCallInviteMessage({ msgId: groupCall.inviteMessageId });
+}
+
+// GramJS writes an `int256` as the little-endian bytes of a number: this is the number that gives the 32 bytes back
+export function buildMtpInt256(bytes: string) {
+  return readBigIntFromBuffer(deserializeBytes(bytes), true, true);
 }
 
 export function buildInputPhoneCall({ id, accessHash }: ApiPhoneCall) {

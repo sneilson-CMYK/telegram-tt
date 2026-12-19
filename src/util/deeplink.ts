@@ -150,6 +150,9 @@ export const processDeepLink = (url: string, linkContext?: LinkContext): boolean
       case 'giftAuctionLink':
         actions.openGiftAuctionBySlug({ slug: parsedLink.slug });
         return true;
+      case 'conferenceCallLink':
+        actions.joinConferenceCallByLink({ slug: parsedLink.slug });
+        return true;
       case 'settings': {
         switch (parsedLink.path?.split('/')[0]) {
           case 'premium':

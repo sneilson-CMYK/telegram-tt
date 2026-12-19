@@ -201,6 +201,21 @@ export function buildApiMessageAction(action: GramJs.TypeMessageAction): ApiMess
       duration,
     };
   }
+  if (action instanceof GramJs.MessageActionConferenceCall) {
+    const {
+      missed, active, video, callId, duration, otherParticipants,
+    } = action;
+    return {
+      mediaType: 'action',
+      type: 'conferenceCall',
+      isMissed: missed,
+      isActive: active,
+      isVideo: video,
+      callId: callId.toString(),
+      duration,
+      otherParticipantIds: otherParticipants?.map(getApiChatIdFromMtpPeer),
+    };
+  }
   if (action instanceof GramJs.MessageActionScreenshotTaken) {
     return {
       mediaType: 'action',

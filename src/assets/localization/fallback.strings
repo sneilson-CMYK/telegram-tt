@@ -2199,6 +2199,10 @@
 "ActionGroupCallScheduledChannel" = "Live stream scheduled for {date}";
 "ActionGroupCallFinishedChannel" = "Live stream finished ({duration})";
 "ActionGroupCallFinishedGroup" = "{from} ended the video chat ({duration})";
+"ActionConferenceCall" = "Group call";
+"ActionConferenceCallActive" = "Ongoing group call";
+"ActionConferenceCallMissed" = "Missed group call";
+"ActionConferenceCallEnded" = "Group call ({duration})";
 "ActionExpiredVoice" = "Expired voice message";
 "ActionExpiredVideo" = "Expired video message";
 "ActionAddUser" = "{from} added {user}";
@@ -4703,6 +4707,7 @@
 "VoiceChatJoinFailed" = "Failed to join video chat";
 "LiveStreamUnsupported" = "Big live streams are not yet supported";
 "GroupCallsUnsupported" = "Sorry, your browser doesn't support group calls";
+"ConferenceCallUnsupported" = "Encrypted group calls are not supported yet";
 "MiniAppQrScanUnsupported" = "Scanning QR code is not supported in this client yet";
 "PageTitleInactive" = "[Inactive]";
 "PageTitleNotifications_one" = "{count} notification";
