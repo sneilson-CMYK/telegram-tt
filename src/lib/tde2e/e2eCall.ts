@@ -23,7 +23,10 @@ export interface E2eCallUpdate {
 export interface E2eCallHandlers {
   // The volumes (0..1) that the participants send within their encrypted sound, by user id
   onAudioLevels?: (levels: Record<string, number>) => void;
-  // The call cannot go on: one was removed from it, or the chain is broken
+  // The chain cannot be followed with this join's key: one was removed from the call, or a block was refused. The call
+  // can be joined again with a new key. Without this handler, `onFailure` is told.
+  onChainFailure?: (error: string) => void;
+  // The call cannot be encrypted here: it must be left, as what is sent would not be encrypted
   onFailure?: (error: string) => void;
 }
 
@@ -82,6 +85,13 @@ export function setE2eAudioLevel(params: { level: number; isSpeech: boolean }) {
 
 export function setE2eCallHandlers(handlers: E2eCallHandlers) {
   currentHandlers = handlers;
+
+  // A sender may fail to get its encryption before the handlers are set
+  if (pendingFailure !== undefined && handlers.onFailure) {
+    const error = pendingFailure;
+    pendingFailure = undefined;
+    handlers.onFailure(error);
+  }
 }
 
 // For diagnostics: the frames encrypted and decrypted with the average time per frame, and the dropped frames by reason
@@ -92,6 +102,7 @@ export function getE2eCallStats() {
 // Forgets the keys and the call. A new join needs `prepareE2eJoin` again.
 export function stopE2eCall() {
   currentHandlers = {};
+  pendingFailure = undefined;
   if (!worker) return Promise.resolve();
   return request<void>('stop', {});
 }
@@ -99,6 +110,7 @@ export function stopE2eCall() {
 // The worker stays once made: transforms that are attached to it keep working for the next call
 let worker: Worker | undefined;
 let currentHandlers: E2eCallHandlers = {};
+let pendingFailure: string | undefined;
 let lastRequestId = 0;
 const pendingRequests = new Map<number, { resolve: (result: any) => void; reject: (error: Error) => void }>();
 
@@ -119,7 +131,12 @@ function attach(target: RTCRtpSender | RTCRtpReceiver, kind: E2eCallMediaKind, i
   try {
     target.transform = new RTCRtpScriptTransform(getWorker(), { kind, isSender } satisfies E2eTransformOptions);
   } catch (err) {
-    currentHandlers.onFailure?.(`The ${kind} ${isSender ? 'sender' : 'receiver'} cannot be encrypted: ${String(err)}`);
+    const error = `The ${kind} ${isSender ? 'sender' : 'receiver'} cannot be encrypted: ${String(err)}`;
+    if (currentHandlers.onFailure) {
+      currentHandlers.onFailure(error);
+    } else {
+      pendingFailure = error;
+    }
   }
 }
 
@@ -150,7 +167,7 @@ function handleWorkerMessage(e: MessageEvent<E2eCallWorkerMessage>) {
       currentHandlers.onAudioLevels?.(message.levels);
       break;
     case 'failure':
-      currentHandlers.onFailure?.(message.error);
+      (currentHandlers.onChainFailure || currentHandlers.onFailure)?.(message.error);
       break;
   }
 }

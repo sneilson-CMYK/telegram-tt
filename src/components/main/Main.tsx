@@ -60,6 +60,7 @@ import { PANE_GAP_REM, type PaneState } from '../middle/hooks/useHeaderPane';
 
 import ActiveCallHeader from '../calls/ActiveCallHeader.async';
 import GroupCall from '../calls/group/GroupCall.async';
+import ConferenceCallInvite from '../calls/phone/ConferenceCallInvite.async';
 import PhoneCall from '../calls/phone/PhoneCall.async';
 import RatePhoneCallModal from '../calls/phone/RatePhoneCallModal.async';
 import CustomEmojiSetsModal from '../common/CustomEmojiSetsModal.async';
@@ -122,6 +123,7 @@ type StateProps = {
   activeGroupCallId?: string;
   wasTimeFormatSetManually?: boolean;
   isPhoneCallActive?: boolean;
+  isConferenceInviteRinging?: boolean;
   addedSetIds?: string[];
   addedCustomEmojiIds?: string[];
   newContactUserId?: string;
@@ -180,6 +182,7 @@ const Main = ({
   addedSetIds,
   addedCustomEmojiIds,
   isPhoneCallActive,
+  isConferenceInviteRinging,
   newContactUserId,
   newContactByPhoneNumber,
   openedGame,
@@ -676,6 +679,7 @@ const Main = ({
       <ConfettiContainer />
       {IS_WAVE_TRANSFORM_SUPPORTED && <WaveContainer />}
       <PhoneCall isActive={isPhoneCallActive} />
+      <ConferenceCallInvite isActive={isConferenceInviteRinging} />
       <UnreadCount isForAppBadge />
       <RatePhoneCallModal isOpen={isRatePhoneCallModalOpen} />
       <BotTrustModal
@@ -762,6 +766,7 @@ export default memo(withGlobal<OwnProps>(
       withInterfaceAnimations: selectCanAnimateInterface(global),
       wasTimeFormatSetManually,
       isPhoneCallActive: isMasterTab ? Boolean(global.phoneCall) : undefined,
+      isConferenceInviteRinging: isMasterTab ? Boolean(global.conferenceInvite) : undefined,
       addedSetIds: global.stickers.added.setIds,
       addedCustomEmojiIds: global.customEmojis.added.setIds,
       newContactUserId: newContact?.userId,

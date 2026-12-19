@@ -3018,6 +3018,17 @@ export interface ActionPayloads {
   joinConferenceCallByLink: {
     slug: string;
   } & WithTabId;
+  joinConferenceCallByMessage: {
+    // The server ID of the message that invites to the call
+    messageId: number;
+    callId: string;
+  } & WithTabId;
+  declineConferenceCallInvite: undefined;
+  startConferenceCall: WithTabId | undefined;
+  createConferenceCall: WithTabId | undefined;
+  inviteToConferenceCall: {
+    userIds: string[];
+  } & WithTabId;
   createGroupCallInviteLink: WithTabId | undefined;
 
   loadMoreGroupCallParticipants: undefined;

@@ -214,6 +214,7 @@ const HeaderMenuContainer = ({
     openAddContactDialog,
     openFrozenAccountModal,
     requestMasterAndRequestCall,
+    requestMasterAndCallAction,
     toggleStatistics,
     openMonetizationStatistics,
     openBoostStatistics,
@@ -429,6 +430,15 @@ const HeaderMenuContainer = ({
       openFrozenAccountModal();
     } else {
       requestMasterAndRequestCall({ userId: chatId });
+    }
+    closeMenu();
+  });
+
+  const handleStartGroupCall = useLastCallback(() => {
+    if (isAccountFrozen) {
+      openFrozenAccountModal();
+    } else {
+      requestMasterAndCallAction({ action: 'startConferenceCall', payload: undefined });
     }
     closeMenu();
   });
@@ -757,6 +767,14 @@ const HeaderMenuContainer = ({
               onClick={handleVideoCall}
             >
               {lang('VideoCall')}
+            </MenuItem>
+          )}
+          {canCall && (
+            <MenuItem
+              icon="group"
+              onClick={handleStartGroupCall}
+            >
+              {lang('ConferenceCallStart')}
             </MenuItem>
           )}
           {canMute && (isMuted ? (

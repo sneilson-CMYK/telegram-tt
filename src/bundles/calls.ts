@@ -4,6 +4,7 @@ import { IS_IOS, IS_SAFARI } from '../util/browser/windowEnvironment';
 export { default as GroupCall } from '../components/calls/group/GroupCall';
 export { default as ActiveCallHeader } from '../components/calls/ActiveCallHeader';
 export { default as PhoneCall } from '../components/calls/phone/PhoneCall';
+export { default as ConferenceCallInvite } from '../components/calls/phone/ConferenceCallInvite';
 export { default as RatePhoneCallModal } from '../components/calls/phone/RatePhoneCallModal';
 
 if (IS_SAFARI || IS_IOS) {

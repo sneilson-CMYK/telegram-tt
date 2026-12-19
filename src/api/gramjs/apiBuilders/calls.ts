@@ -217,11 +217,13 @@ export function buildPhoneCall(call: GramJs.TypePhoneCall): ApiPhoneCall {
   }
 
   if (call instanceof GramJs.PhoneCallDiscarded) {
+    const { reason } = call;
     phoneCall = {
       ...phoneCall,
       state: 'discarded',
       duration: call.duration,
-      reason: buildApiCallDiscardReason(call.reason),
+      reason: buildApiCallDiscardReason(reason),
+      conferenceSlug: reason instanceof GramJs.PhoneCallDiscardReasonMigrateConferenceCall ? reason.slug : undefined,
       needRating: call.needRating,
       needDebug: call.needDebug,
     };
@@ -261,6 +263,8 @@ export function buildApiCallDiscardReason(discardReason?: GramJs.TypePhoneCallDi
     return 'busy';
   } else if (discardReason instanceof GramJs.PhoneCallDiscardReasonHangup) {
     return 'hangup';
+  } else if (discardReason instanceof GramJs.PhoneCallDiscardReasonMigrateConferenceCall) {
+    return 'migrateConferenceCall';
   } else {
     return 'disconnect';
   }

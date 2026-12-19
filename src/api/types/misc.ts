@@ -438,6 +438,9 @@ export interface ApiAppConfig {
   aiComposeToneTitleLengthMax?: number;
   aiComposeTonePromptLengthMax?: number;
   botAllowedSuffixes?: string[];
+  // Set for a session that is not to ring for calls
+  areCallRequestsDisabled?: boolean;
+  conferenceCallSizeLimit?: number;
 }
 
 export interface ApiConfig {
@@ -451,6 +454,8 @@ export interface ApiConfig {
   editTimeLimit: number;
   maxForwardedCount: number;
   ratingEDecay: number;
+  // Missing from a config that was cached without it
+  callRingTimeoutMs?: number;
 }
 
 export type ApiTopPeerCategory = 'correspondents' | 'botsInline' | 'botsApp' | 'botsGuestChat';

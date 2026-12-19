@@ -206,6 +206,7 @@ import Invoice from './Invoice';
 import InvoiceMediaPreview from './InvoiceMediaPreview';
 import Location from './Location';
 import MessageAppendix from './MessageAppendix';
+import MessageConferenceCall from './MessageConferenceCall';
 import MessageEffect from './MessageEffect';
 import MessageMeta from './MessageMeta';
 import MessagePhoneCall from './MessagePhoneCall';
@@ -935,6 +936,8 @@ const Message = ({
   });
 
   const phoneCall = action?.type === 'phoneCall' ? action : undefined;
+  const conferenceCall = action?.type === 'conferenceCall' ? action : undefined;
+  const isCall = Boolean(phoneCall || conferenceCall);
 
   const commentsThreadInfo = repliesThreadInfo?.isCommentsInfo ? repliesThreadInfo : undefined;
   const isLocalWithCommentButton = hasLinkedChat && isChannel && isLocal;
@@ -947,7 +950,7 @@ const Message = ({
     && !isInDocumentGroupNotLast && messageListType === 'thread'
     && !noComments;
   const withQuickReactionButton = !message.isEphemeral
-    && !isTouchScreen && !phoneCall && !isInSelectMode && defaultReaction
+    && !isTouchScreen && !isCall && !isInSelectMode && defaultReaction
     && !isInDocumentGroupNotLast && !isStoryMention && !hasTtl && !isAccountFrozen;
 
   const hasOutsideReactions = !withVoiceTranscription && hasReactions
@@ -997,7 +1000,7 @@ const Message = ({
     : undefined;
 
   let metaPosition!: MetaPosition;
-  if (phoneCall) {
+  if (isCall) {
     metaPosition = 'none';
   } else if (isInDocumentGroupNotLast) {
     metaPosition = 'none';
@@ -1418,6 +1421,12 @@ const Message = ({
             message={message}
             phoneCall={phoneCall}
             chatId={chatId}
+          />
+        )}
+        {conferenceCall && (
+          <MessageConferenceCall
+            message={message}
+            conferenceCall={conferenceCall}
           />
         )}
         {!isAlbum && isRoundVideo && (

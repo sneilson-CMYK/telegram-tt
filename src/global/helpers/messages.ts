@@ -47,6 +47,7 @@ import {
   selectWebPageFromMessage,
 } from '../selectors';
 import { selectThreadIdFromMessage } from '../selectors/threads';
+import { checkIsCallAction } from './calls';
 import { areCurrencyAmountsEqual } from './payments';
 import { getRichMessagePreviewText, getRichMessageUsage } from './richMessage';
 import { getMainUsername } from './users';
@@ -106,7 +107,7 @@ export function hasMessageText(message: MediaContainer) {
   return Boolean(text) || !(
     sticker || photo || video || audio || voice || document || contact || pollId || todo || webPage
     || invoice || location || game || storyData || giveaway || giveawayResults || dice
-    || paidMedia || widget || action?.type === 'phoneCall'
+    || paidMedia || widget || checkIsCallAction(action)
   );
 }
 

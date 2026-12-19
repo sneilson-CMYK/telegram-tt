@@ -3,6 +3,7 @@ import { getActions } from '../../../../global';
 
 import type { ApiMessage } from '../../../../api/types';
 import type { ApiMessageActionPhoneCall } from '../../../../api/types/messageActions';
+import type { ConferenceCallMessageState } from '../../../../global/helpers/calls';
 import type {
   LangKey,
   LangPairPluralWithVariables,
@@ -148,6 +149,19 @@ export function renderTopicLink(chatId: string, topicId: number, content: TeactN
       {content}
     </Link>
   );
+}
+
+export function getConferenceCallMessageKey(state: ConferenceCallMessageState, isOutgoing?: boolean): RegularLangKey {
+  switch (state) {
+    case 'invitation':
+      return 'ActionConferenceCall';
+    case 'active':
+      return 'ActionConferenceCallActive';
+    case 'missed':
+      return isOutgoing ? 'ConferenceCallMessageDeclined' : 'ActionConferenceCallMissed';
+    case 'ended':
+      return isOutgoing ? 'ConferenceCallMessageOutgoing' : 'ConferenceCallMessageIncoming';
+  }
 }
 
 export function getCallMessageKey(action: ApiMessageActionPhoneCall, isOutgoing: boolean): RegularLangKey {

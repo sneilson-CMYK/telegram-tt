@@ -48,12 +48,17 @@ const CONFERENCE_EMOJI_HASH_SIZE = 32;
 // A conference call that one loses again this soon after joining it again by itself is left
 const CONFERENCE_REJOIN_INTERVAL = 60000;
 const CONFERENCE_FORBIDDEN_ERRORS = new Set(['GROUPCALL_FORBIDDEN', 'GROUPCALL_INVALID']);
+const USER_ALREADY_PARTICIPANT_ERROR = 'USER_ALREADY_PARTICIPANT';
+// An invitation that the server neither took nor refused with an error
+const INVITE_FAILED_ERROR = 'INVITE_FAILED';
 
 // One's own messages in a call's chat count down from here until the server gives them their IDs
 let lastLocalMessageId = 0;
 // The key chain of the conference call that is joined
 let conferenceChain: ConferenceChain | undefined;
 let lastConferenceRejoinTime = 0;
+// The conference call that its creation has joined already
+let createdConferenceCallId: string | undefined;
 
 addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<void> => {
   const {
@@ -63,6 +68,8 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
 
   conferenceChain?.stop();
   conferenceChain = undefined;
+  createdConferenceCallId = undefined;
+  if (!rejoin) lastConferenceRejoinTime = 0;
 
   const groupCall = selectActiveGroupCall(global);
   if (!groupCall) {
@@ -256,7 +263,8 @@ addActionHandler('toggleGroupCallPresentation', async (global, actions, payload)
 addActionHandler('connectToActiveGroupCall', async (global, actions, payload): Promise<void> => {
   const { tabId = getCurrentTabId() } = payload || {};
   const groupCall = selectActiveGroupCall(global);
-  if (!groupCall) return;
+  // A conference call that is created is joined by its creation, before it becomes the active call
+  if (!groupCall || groupCall.id === createdConferenceCallId) return;
 
   if (groupCall.connectionState === 'discarded') {
     actions.showNotification({ message: { key: 'VoiceChatInactive' }, tabId });
@@ -332,53 +340,180 @@ addActionHandler('connectToActiveGroupCall', async (global, actions, payload): P
   }
 });
 
-// Joins a conference call with a new key and keeps its chain in step until the call is left. A join that fails
-// is told about and left.
+// Creates a conference call that is joined at once, through the same chain as a join. The call becomes the active one
+// as it is created, since the server gives its id only then.
+addActionHandler('createConferenceCall', async (global, actions, payload): Promise<void> => {
+  const { tabId = getCurrentTabId() } = payload || {};
+  const audioElement = getGroupCallAudioElement();
+  const audioContext = getGroupCallAudioContext();
+  const { currentUserId } = global;
+  if (!audioElement || !audioContext || !currentUserId || global.groupCalls.activeGroupCallId) return;
+
+  const e2e = await import('../../../lib/tde2e/e2eCall');
+  const params = await joinGroupCall(currentUserId, audioContext, audioElement, actions.apiUpdate, true);
+  if (!params) {
+    actions.showNotification({ message: { key: 'ConferenceCallCreateFailed' }, tabId });
+    leaveUncreatedConferenceCall(actions);
+    return;
+  }
+
+  const isJoined = await joinConferenceCall(actions, undefined, params, e2e, tabId);
+  if (!isJoined) return;
+
+  global = getGlobal();
+  if (params.ssrc !== undefined) {
+    global = updateActiveGroupCall(global, { localSource: params.ssrc });
+    setGlobal(global);
+  }
+
+  actions.loadMoreGroupCallParticipants();
+});
+
+// Invites the users to the joined conference call, where the message that invites each of them rings for them, and
+// tells how it went
+addActionHandler('inviteToConferenceCall', async (global, actions, payload): Promise<void> => {
+  const { userIds, tabId = getCurrentTabId() } = payload;
+  const groupCall = selectActiveGroupCall(global);
+  if (!groupCall?.isConference) return;
+
+  const users = userIds.map((id) => selectUser(global, id)).filter(Boolean);
+  const errors = await Promise.all(users.map(async (user) => {
+    try {
+      const isInvited = await callApi('inviteConferenceCallParticipant', { call: groupCall, user });
+      return isInvited ? undefined : INVITE_FAILED_ERROR;
+    } catch (err) {
+      return (err as ApiError).message;
+    }
+  }));
+
+  const invitedCount = errors.filter((error) => !error).length;
+  const alreadyInCount = errors.filter((error) => error === USER_ALREADY_PARTICIPANT_ERROR).length;
+  const failedCount = errors.length - invitedCount - alreadyInCount;
+  ([
+    ['ConferenceCallInviteSent', invitedCount],
+    ['ConferenceCallInviteAlreadyIn', alreadyInCount],
+    ['ConferenceCallInviteFailed', failedCount],
+  ] as const).forEach(([key, count]) => {
+    if (!count) return;
+
+    actions.showNotification({
+      message: { key, variables: { count }, options: { pluralValue: count } },
+      tabId,
+    });
+  });
+});
+
+// Joins a conference call with a new key, or creates one without `groupCall`, and keeps its chain in step until the
+// call is left. A join that fails is told about and left.
 async function joinConferenceCall(
-  actions: RequiredGlobalActions, groupCall: ApiGroupCall, params: JoinGroupCallPayload, e2e: E2eCall, tabId: number,
+  actions: RequiredGlobalActions,
+  groupCall: ApiGroupCall | undefined,
+  params: JoinGroupCallPayload,
+  e2e: E2eCall,
+  tabId: number,
 ) {
   const global = getGlobal();
+  // A call that is created is known from its creation on, before the chain needs it
+  let call = groupCall;
   const chain = createConferenceChain({
     e2e,
     userId: global.currentUserId!,
     api: {
       fetchBlocks: ({ subChainId, offset, limit }) => callApi('fetchGroupCallChainBlocks', {
-        call: groupCall, subChainId, offset, limit,
+        call: call!, subChainId, offset, limit,
       }),
       join: async ({ publicKey, block }) => Boolean(await callApi('joinGroupCall', {
-        call: groupCall, params, publicKey, block,
+        call: call!, params, publicKey, block,
       })),
-      sendBroadcast: (block) => callApi('sendConferenceCallBroadcast', { call: groupCall, block }),
+      create: async ({ publicKey, block }) => {
+        const result = await callApi('createConferenceCall', { params, publicKey, block });
+        if (!result) return false;
+
+        call = result.groupCall;
+        activateCreatedConferenceCall(actions, call, tabId);
+        // As a join's blocks, they come during the request
+        result.chainBlocks.forEach(({ subChainId, blocks, nextOffset }) => {
+          chain.handleBlocks(subChainId, { blocks, nextOffset });
+        });
+        return true;
+      },
+      sendBroadcast: (block) => callApi('sendConferenceCallBroadcast', { call: call!, block }),
       removeLeftUsers: ({ userIds, block }) => callApi('deleteConferenceCallParticipants', {
-        call: groupCall, ids: userIds, block, isOnlyLeft: true,
+        call: call!, ids: userIds, block, isOnlyLeft: true,
       }),
-      findLeftUserIds: (userIds) => findLeftConferenceUserIds(groupCall, userIds),
+      findLeftUserIds: (userIds) => findLeftConferenceUserIds(call!, userIds),
     },
-    onUpdate: (update) => updateConferenceEmoji(groupCall.id, update),
-    onBroken: (error) => handleBrokenConferenceChain(actions, groupCall, tabId, error),
+    onUpdate: (update) => updateConferenceEmoji(call!.id, update),
+    onBroken: (error) => handleBroken(error),
     log: logConferenceCall,
   });
+  // The library and the chain both tell of a block that removes one. The first to tell joins again.
+  const handleBroken = (error: unknown) => {
+    if (conferenceChain !== chain || !call) return;
+
+    chain.stop();
+    conferenceChain = undefined;
+    handleBrokenConferenceChain(actions, call, tabId, error);
+  };
   conferenceChain = chain;
   e2e.setE2eCallHandlers({
     onAudioLevels: setGroupCallAudioLevels,
-    onFailure: (error) => leaveFailedConferenceCall(actions, groupCall.id, tabId, error),
+    onChainFailure: handleBroken,
+    onFailure: (error) => (call
+      ? leaveFailedConferenceCall(actions, call.id, tabId, error)
+      : logConferenceCall('encryption failed', error)),
   });
 
-  let failureKey: 'ConferenceCallJoinFailed' | 'ConferenceCallNotAccessible' = 'ConferenceCallJoinFailed';
+  let failureKey: 'ConferenceCallJoinFailed' | 'ConferenceCallNotAccessible' | 'ConferenceCallCreateFailed' = (
+    groupCall ? 'ConferenceCallJoinFailed' : 'ConferenceCallCreateFailed'
+  );
   try {
-    const isJoined = await chain.join();
+    const isJoined = await (groupCall ? chain.join() : chain.create());
     if (isJoined) return true;
   } catch (err) {
-    logConferenceCall('join failed', err);
-    if (checkIsConferenceForbiddenError(err)) failureKey = 'ConferenceCallNotAccessible';
+    logConferenceCall(groupCall ? 'join failed' : 'creation failed', err);
+    if (groupCall && checkIsConferenceForbiddenError(err)) failureKey = 'ConferenceCallNotAccessible';
   }
 
   // Left while joining
   if (conferenceChain !== chain) return false;
 
   actions.showNotification({ message: { key: failureKey }, tabId });
-  actions.leaveGroupCall({ tabId });
+  if (call) {
+    actions.leaveGroupCall({ tabId });
+  } else {
+    leaveUncreatedConferenceCall(actions);
+  }
   return false;
+}
+
+function activateCreatedConferenceCall(actions: RequiredGlobalActions, groupCall: ApiGroupCall, tabId: number) {
+  createdConferenceCallId = groupCall.id;
+  let global = getGlobal();
+  // The connection is set up from before the call is known, so it shows as connecting until it says otherwise
+  global = updateGroupCall(global, groupCall.id, {
+    ...groupCall,
+    connectionState: 'connecting',
+  }, undefined, groupCall.participantsCount);
+  global = {
+    ...global,
+    groupCalls: {
+      ...global.groupCalls,
+      activeGroupCallId: groupCall.id,
+    },
+  };
+  setGlobal(global);
+
+  actions.toggleGroupCallPanel({ force: false, tabId });
+}
+
+// Undoes what the creation of a conference call set up before the call was known: nothing of it is in the state
+function leaveUncreatedConferenceCall(actions: RequiredGlobalActions) {
+  conferenceChain?.stop();
+  conferenceChain = undefined;
+  leaveGroupCall();
+  removeGroupCallAudioElement();
+  actions.afterHangUp();
 }
 
 export function handleConferenceChainBlocks({ subChainId, blocks, nextOffset }: ApiUpdateGroupCallChainBlocks) {
@@ -404,7 +539,7 @@ async function findLeftConferenceUserIds(groupCall: ApiGroupCall, userIds: strin
   const presentParticipants = await callApi('fetchGroupCallParticipantsByPeers', { call: groupCall, peers });
   if (!presentParticipants) return [];
 
-  const presentIds = new Set(presentParticipants.map(({ id }) => id));
+  const presentIds = new Set(presentParticipants.filter(({ isLeft }) => !isLeft).map(({ id }) => id));
   return peers.map(({ id }) => id).filter((id) => !presentIds.has(id));
 }
 

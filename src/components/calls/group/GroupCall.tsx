@@ -73,6 +73,7 @@ import MenuSeparator from '../../ui/MenuSeparator';
 import Modal from '../../ui/Modal';
 import Portal from '../../ui/Portal';
 import Spinner from '../../ui/Spinner';
+import ConferenceInviteModal from './ConferenceInviteModal';
 import GroupCallChatConversation from './GroupCallChatConversation';
 import GroupCallChatToast from './GroupCallChatToast';
 import GroupCallDeviceOptions from './GroupCallDeviceOptions';
@@ -332,6 +333,7 @@ const GroupCall = ({
   }, { pluralValue: shownParticipantsCount });
 
   const [isEndCallModalOpen, openEndCallModal, closeEndCallModal] = useFlag();
+  const [isInviteModalOpen, openInviteModal, closeInviteModal] = useFlag();
   const [shouldEndGroupCall, setShouldEndGroupCall] = useState(false);
 
   const hasVideo = meParticipant?.hasVideoStream;
@@ -449,8 +451,13 @@ const GroupCall = ({
     toggleGroupCallPanel();
   });
 
+  // A conference call invites people by themselves, with its link among the choices
   const handleInviteMember = useLastCallback(() => {
-    createGroupCallInviteLink();
+    if (isConference) {
+      openInviteModal();
+    } else {
+      createGroupCallInviteLink();
+    }
   });
 
   const handleClickVideo = useLastCallback(() => {
@@ -1807,6 +1814,7 @@ const GroupCall = ({
           </Button>
         </div>
       </Modal>
+      {isConference && <ConferenceInviteModal isOpen={isInviteModalOpen} onClose={closeInviteModal} />}
     </>
   );
 

@@ -1,3 +1,4 @@
+import type { ApiMessage } from '../../../api/types';
 import type { ActionReturnType } from '../../types';
 
 import { ARE_CALLS_SUPPORTED } from '../../../util/browser/windowEnvironment';
@@ -5,16 +6,22 @@ import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { omit } from '../../../util/iteratees';
 import { notifyAboutCall } from '../../../util/notifications';
 import { onTickEnd } from '../../../util/schedulers';
+import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
+import {
+  DEFAULT_CALL_RING_TIMEOUT_MS, getConferenceCallMessageState, getConferenceInviteDecision,
+} from '../../helpers/calls';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { updateChat, updateChatFullInfo } from '../../reducers';
 import {
   addGroupCallMessage, deleteGroupCallMessages, removeGroupCall, updateGroupCall, updateGroupCallParticipant,
 } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
-import { selectChat } from '../../selectors';
+import { selectChat, selectChatMessage } from '../../selectors';
 import { selectGroupCall, selectPhoneCallUser } from '../../selectors/calls';
-import { checkNavigatorUserMediaPermissions, initializeSounds } from '../ui/calls';
+import {
+  checkNavigatorUserMediaPermissions, initializeSounds, startConferenceInviteRinging, stopConferenceInviteRinging,
+} from '../ui/calls';
 
 // Bigger calls load the rest of their participants as the list is scrolled
 const GROUP_CALL_PARTICIPANTS_AUTOLOAD_LIMIT = 2000;
@@ -115,6 +122,38 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       // supported, the message is dropped.
       return undefined;
     }
+    case 'newMessage': {
+      if (update.message.content.action?.type !== 'conferenceCall') return undefined;
+
+      void handleConferenceInvite(update.message);
+      return undefined;
+    }
+    case 'updateMessage': {
+      const { conferenceInvite } = global;
+      const action = update.message.content?.action;
+      if (!conferenceInvite || update.chatId !== conferenceInvite.chatId || update.id !== conferenceInvite.messageId
+        || action?.type !== 'conferenceCall') {
+        return undefined;
+      }
+
+      // The invitation was answered here or elsewhere, missed or declined
+      if (getConferenceCallMessageState(action) === 'invitation') return undefined;
+      return stopConferenceInviteRinging(global);
+    }
+    case 'deleteMessages': {
+      const { conferenceInvite } = global;
+      if (!conferenceInvite || !update.ids.includes(conferenceInvite.messageId)
+        || (update.chatId && update.chatId !== conferenceInvite.chatId)) {
+        return undefined;
+      }
+
+      return stopConferenceInviteRinging(global);
+    }
+    case 'deleteHistory': {
+      if (global.conferenceInvite?.chatId !== update.chatId) return undefined;
+
+      return stopConferenceInviteRinging(global);
+    }
     case 'updatePhoneCall': {
       if (!ARE_CALLS_SUPPORTED) return undefined;
 
@@ -142,6 +181,12 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         if (call.state === 'discarded') {
           actions.playGroupCallSound({ sound: 'end' });
           if ('hangUp' in actions) actions.hangUp({ tabId: getCurrentTabId() });
+
+          // The other side turned the call into a conference call, which is joined in its place. A call that was not
+          // going on yet is not, so that a ringing call cannot pull the user into a conference.
+          if (call.conferenceSlug && phoneCall.state === 'active') {
+            actions.joinConferenceCallByLink({ slug: call.conferenceSlug, tabId: getCurrentTabId() });
+          }
 
           return {
             ...global,
@@ -181,3 +226,40 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
   return undefined;
 });
+
+// An invitation of the current user to a conference call rings as an incoming call, or is declined while the user is
+// busy. Without the encryption it could not be accepted, so it is left alone.
+async function handleConferenceInvite(newMessage: ApiMessage) {
+  if (!ARE_CALLS_SUPPORTED) return;
+
+  const { IS_E2E_CALL_SUPPORTED } = await import('../../../lib/tde2e/e2eCall');
+  if (!IS_E2E_CALL_SUPPORTED) return;
+
+  let global = getGlobal();
+  // It may have been answered meanwhile
+  const message = selectChatMessage(global, newMessage.chatId, newMessage.id) || newMessage;
+  const { action } = message.content;
+  if (action?.type !== 'conferenceCall') return;
+
+  const ringTimeoutMs = global.config?.callRingTimeoutMs ?? DEFAULT_CALL_RING_TIMEOUT_MS;
+  const decision = getConferenceInviteDecision({
+    message,
+    currentUserId: global.currentUserId,
+    serverTime: getServerTime(),
+    ringTimeoutMs,
+    activeGroupCallId: global.groupCalls.activeGroupCallId,
+    ringingCallId: global.conferenceInvite?.callId,
+    isInCall: Boolean(global.phoneCall || global.groupCalls.activeGroupCallId),
+    areCallRequestsDisabled: global.appConfig.areCallRequestsDisabled,
+  });
+
+  if (decision === 'decline') {
+    void callApi('declineConferenceCallInvite', { messageId: message.id });
+    return;
+  }
+
+  if (decision !== 'ring') return;
+
+  global = startConferenceInviteRinging(global, message, action.callId, ringTimeoutMs);
+  setGlobal(global);
+}

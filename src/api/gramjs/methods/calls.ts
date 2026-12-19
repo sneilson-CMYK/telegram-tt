@@ -270,30 +270,54 @@ export async function createGroupCall({
   return undefined;
 }
 
-// Without `params`, the call is only created, for its link. With them, it is joined at once as `joinGroupCall` joins
-// a conference call, with one's public key and the block that starts its chain.
+// Creates a conference call and joins it at once, as `joinGroupCall` joins one, with one's public key and the block that
+// starts its chain. The blocks of the chain that come with the call are returned instead of going through the updates,
+// which drop the blocks of a call that is not joined yet. The server error is thrown.
 export async function createConferenceCall({
   params, publicKey, block,
 }: {
-  params?: JoinGroupCallPayload; publicKey?: string; block?: string;
+  params: JoinGroupCallPayload; publicKey: string; block: string;
 }) {
-  const isJoining = params !== undefined;
   const result = await invokeRequest(new GramJs.phone.CreateConferenceCall({
     randomId: generateRandomInt32(),
-    join: isJoining || undefined,
-    muted: isJoining || undefined,
-    videoStopped: isJoining || undefined,
-    publicKey: publicKey !== undefined ? buildMtpInt256(publicKey) : undefined,
-    block: block !== undefined ? deserializeBytes(block) : undefined,
-    params: isJoining ? new GramJs.DataJSON({ data: JSON.stringify(params) }) : undefined,
+    join: true,
+    muted: true,
+    videoStopped: true,
+    publicKey: buildMtpInt256(publicKey),
+    block: deserializeBytes(block),
+    params: new GramJs.DataJSON({ data: JSON.stringify(params) }),
   }), {
-    shouldThrow: isJoining,
+    abortControllerGroup: 'call',
+    shouldThrow: true,
+    shouldIgnoreUpdates: true,
   });
 
-  if (!(result instanceof GramJs.Updates)) return undefined;
+  if (!result) return undefined;
 
-  const update = result.updates.find((u) => u instanceof GramJs.UpdateGroupCall);
-  return update instanceof GramJs.UpdateGroupCall ? buildApiGroupCall(update.call) : undefined;
+  if (!(result instanceof GramJs.Updates)) {
+    handleGramJsUpdate(result);
+    return undefined;
+  }
+
+  const chainBlocksUpdates = result.updates.filter((update): update is GramJs.UpdateGroupCallChainBlocks => (
+    update instanceof GramJs.UpdateGroupCallChainBlocks
+  ));
+  result.updates = result.updates.filter((update) => !(update instanceof GramJs.UpdateGroupCallChainBlocks));
+  handleGramJsUpdate(result);
+
+  const callUpdate = result.updates.find((update): update is GramJs.UpdateGroupCall => (
+    update instanceof GramJs.UpdateGroupCall
+  ));
+  if (!callUpdate) return undefined;
+
+  return {
+    groupCall: buildApiGroupCall(callUpdate.call),
+    chainBlocks: chainBlocksUpdates.map(({ subChainId, blocks, nextOffset }) => ({
+      subChainId,
+      blocks: blocks.map(serializeBytes),
+      nextOffset,
+    })),
+  };
 }
 
 // Returns the serialized blocks of a conference call's chain from `offset`, and the offset that follows them. The
@@ -373,6 +397,7 @@ export function deleteConferenceCallParticipants({
   });
 }
 
+// The server error, such as `USER_PRIVACY_RESTRICTED`, is thrown, so that each invited user's result can be told
 export function inviteConferenceCallParticipant({
   call, user, isVideo,
 }: {
@@ -384,6 +409,7 @@ export function inviteConferenceCallParticipant({
     video: isVideo || undefined,
   }), {
     shouldReturnTrue: true,
+    shouldThrow: true,
   });
 }
 

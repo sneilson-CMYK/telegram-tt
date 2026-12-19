@@ -16,6 +16,8 @@ export type ConferenceChainApi = {
   fetchBlocks: (params: { subChainId: number; offset: number; limit: number }) => Promise<ChainBlocks | undefined>;
   // Resolves to whether the call is joined
   join: (params: { publicKey: string; block: string }) => Promise<boolean>;
+  // Creates the call, joined with the key and the block that starts its chain. Resolves to whether it is created.
+  create: (params: { publicKey: string; block: string }) => Promise<boolean>;
   sendBroadcast: (block: string) => Promise<unknown>;
   // Removes the users who have left the call, with the block that removes them from the chain
   removeLeftUsers: (params: { userIds: string[]; block: string }) => Promise<unknown>;
@@ -37,6 +39,7 @@ const MAX_JOIN_ATTEMPTS = 5;
 // The others remove those who left too. Waiting a little gives them the chance to do it first.
 const REMOVAL_CHECK_DELAY = 3000;
 const MAX_REMOVAL_ATTEMPTS = 3;
+const MAX_BROADCAST_ATTEMPTS = 3;
 const CHAIN_INVALID_ERROR = 'CONF_WRITE_CHAIN_INVALID';
 const FORBIDDEN_ERROR = 'GROUPCALL_FORBIDDEN';
 
@@ -58,6 +61,9 @@ export function createConferenceChain({
   let isStopped = false;
   // The blocks that come from the join request on are of the chain one joins
   let isJoinSent = false;
+  // The blocks that come during a join that the server refuses are of a chain one is not in either
+  let joinAttempt = 0;
+  let joinedAttempt: number | undefined;
   let isStarted = false;
   // Where each sub-chain goes on. Unknown until the first blocks of the sub-chain that come after the join.
   const nextOffsets = new Map<number, number>();
@@ -81,13 +87,9 @@ export function createConferenceChain({
         const { publicKey, block } = await e2e.prepareE2eJoin({ userId, lastBlock });
         if (isStopped) return false;
 
-        isJoinSent = true;
         try {
-          const isJoined = await api.join({ publicKey, block });
-          if (isJoined) schedulePoll();
-          return isJoined;
+          return await sendJoin(() => api.join({ publicKey, block }));
         } catch (err) {
-          isJoinSent = false;
           if (!checkIsChainInvalidError(err) || attempt >= MAX_JOIN_ATTEMPTS) throw err;
 
           log('join outdated by another block', err);
@@ -96,12 +98,43 @@ export function createConferenceChain({
     });
   }
 
+  // Makes a new key with the block that starts the chain, and creates the call with both, which joins it. The blocks
+  // that the creation brings are those of a join. Resolves to whether the call is created, or throws the server's error.
+  function create() {
+    return enqueue(async () => {
+      const { publicKey, block } = await e2e.prepareE2eJoin({ userId });
+      if (isStopped) return false;
+
+      return sendJoin(() => api.create({ publicKey, block }));
+    });
+  }
+
+  // The blocks that come from the request on are of the chain one joins
+  async function sendJoin(request: () => Promise<boolean>) {
+    isJoinSent = true;
+    joinAttempt++;
+    try {
+      const isJoined = await request();
+      if (isJoined) {
+        joinedAttempt = joinAttempt;
+        schedulePoll();
+      }
+      return isJoined;
+    } catch (err) {
+      isJoinSent = false;
+      throw err;
+    }
+  }
+
   // The blocks that the server sends on its own
   function handleBlocks(subChainId: number, update: ChainBlocks) {
     // The ones that come before the join are of a chain one is not in
     if (!isJoinSent) return;
 
-    run('applying blocks', () => applyUpdate(subChainId, update));
+    const attempt = joinAttempt;
+    run('applying blocks', async () => {
+      if (attempt === joinedAttempt) await applyUpdate(subChainId, update);
+    });
   }
 
   // Removes from the chain those who have left the call, a while after it is first called. The calls meanwhile are
@@ -160,10 +193,10 @@ export function createConferenceChain({
       return;
     }
 
-    if (!blocks.length) return;
-
-    await apply(subChainId, blocks);
-    if (!isStopped) nextOffsets.set(subChainId, update.nextOffset);
+    if (blocks.length) await apply(subChainId, blocks);
+    if (!isStopped && update.nextOffset > (nextOffsets.get(subChainId) ?? -1)) {
+      nextOffsets.set(subChainId, update.nextOffset);
+    }
   }
 
   async function start({ blocks: [firstBlock, ...restBlocks], nextOffset }: ChainBlocks) {
@@ -227,14 +260,19 @@ export function createConferenceChain({
   }
 
   async function sendBroadcast(block: string) {
-    try {
-      await api.sendBroadcast(block);
-    } catch (err) {
-      // A proof of an outdated state is dropped. The newer state brings its own.
-      if (checkIsForbiddenError(err)) {
-        fail(err);
-      } else {
+    for (let attempt = 1; attempt <= MAX_BROADCAST_ATTEMPTS && !isStopped; attempt++) {
+      try {
+        await api.sendBroadcast(block);
+        return;
+      } catch (err) {
+        if (checkIsForbiddenError(err)) {
+          fail(err);
+          return;
+        }
+
         log('proof not sent', err);
+        // A proof of an outdated state is dropped. The newer state brings its own.
+        if (checkIsChainInvalidError(err)) return;
       }
     }
   }
@@ -268,6 +306,14 @@ export function createConferenceChain({
     }
 
     let offset = nextOffsets.get(subChainId);
+    if (offset === undefined) {
+      // Nothing has told where the sub-chain goes on. The proofs of the current state are among its last ones.
+      const last = await fetchBlocks(subChainId, LAST_BLOCK_OFFSET, 1);
+      if (!last || last.nextOffset < 0) return;
+
+      offset = Math.max(0, last.nextOffset - POLL_LIMIT);
+    }
+
     while (offset !== undefined && !isStopped) {
       const result = await fetchBlocks(subChainId, offset, POLL_LIMIT);
       if (!result) return;
@@ -324,7 +370,7 @@ export function createConferenceChain({
   }
 
   return {
-    join, handleBlocks, scheduleRemovalCheck, stop,
+    join, create, handleBlocks, scheduleRemovalCheck, stop,
   };
 }
 

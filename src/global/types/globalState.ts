@@ -352,6 +352,12 @@ export type GlobalState = {
   };
 
   phoneCall?: ApiPhoneCall;
+  // The message that invites the current user to a conference call, while it rings
+  conferenceInvite?: {
+    chatId: string;
+    messageId: number;
+    callId: string;
+  };
 
   fileUploads: {
     byMessageKey: Record<string, {

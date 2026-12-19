@@ -19,6 +19,7 @@ import {
   isChatChannel,
   isChatSuperGroup,
 } from '../../../global/helpers';
+import { getConferenceCallMessageState } from '../../../global/helpers/calls';
 import { getPeerTitle } from '../../../global/helpers/peers';
 import { getMessageReplyInfo } from '../../../global/helpers/replies';
 import {
@@ -45,6 +46,7 @@ import renderText from '../../common/helpers/renderText';
 import { renderTextWithEntities } from '../../common/helpers/renderTextWithEntities';
 import {
   getCallMessageKey,
+  getConferenceCallMessageKey,
   getPinnedMediaValue,
   renderMessageLink,
   renderPeerLink,
@@ -588,11 +590,11 @@ const ActionMessageText = ({
       }
 
       case 'conferenceCall': {
-        const { isActive, isMissed, duration } = action;
-        if (isActive) return lang('ActionConferenceCallActive');
-        if (isMissed) return lang('ActionConferenceCallMissed');
-        if (duration) return lang('ActionConferenceCallEnded', { duration: formatShortDuration(lang, duration) });
-        return lang('ActionConferenceCall');
+        const state = getConferenceCallMessageState(action);
+        if (state === 'ended' && action.duration) {
+          return lang('ActionConferenceCallEnded', { duration: formatShortDuration(lang, action.duration) });
+        }
+        return lang(getConferenceCallMessageKey(state, isOutgoing));
       }
 
       case 'groupCallScheduled': {

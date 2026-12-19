@@ -81,7 +81,9 @@ export interface ApiPhoneCall {
   protocol?: ApiCallProtocol;
   needRating?: boolean;
   needDebug?: boolean;
-  reason?: 'missed' | 'disconnect' | 'hangup' | 'busy';
+  reason?: 'missed' | 'disconnect' | 'hangup' | 'busy' | 'migrateConferenceCall';
+  // The slug of the conference call that the other side turned the call into
+  conferenceSlug?: string;
   duration?: number;
   customParameters?: ApiPhoneCallCustomParameters;
   // Set when this session requested or accepted the call and therefore drives its key exchange

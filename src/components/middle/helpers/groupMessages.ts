@@ -2,6 +2,7 @@ import type { ApiMessage } from '../../../api/types';
 import type { IAlbum, IDocumentGroup } from '../../../types';
 
 import { getMessageOriginalId, isActionMessage } from '../../../global/helpers';
+import { checkIsCallAction } from '../../../global/helpers/calls';
 import { getMessageForumTopicId } from '../../../global/helpers/replies';
 import { getDayStartAt } from '../../../util/dates/dateMath';
 
@@ -131,8 +132,8 @@ export function groupMessages(
         || (nextMessage.suggestedPostInfo)
         || message.isOutgoing !== nextMessage.isOutgoing
         || message.postAuthorTitle !== nextMessage.postAuthorTitle
-        || (isActionMessage(message) && message.content.action?.type !== 'phoneCall')
-        || (isActionMessage(nextMessage) && nextMessage.content.action?.type !== 'phoneCall')
+        || (isActionMessage(message) && !checkIsCallAction(message.content.action))
+        || (isActionMessage(nextMessage) && !checkIsCallAction(nextMessage.content.action))
         || message.inlineButtons
         || nextMessage.inlineButtons
         || (nextMessage.date - message.date) > GROUP_INTERVAL_SECONDS

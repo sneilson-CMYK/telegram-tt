@@ -1752,6 +1752,9 @@ export interface LangPair {
   'ActionConferenceCall': undefined;
   'ActionConferenceCallActive': undefined;
   'ActionConferenceCallMissed': undefined;
+  'ConferenceCallMessageDeclined': undefined;
+  'ConferenceCallMessageIncoming': undefined;
+  'ConferenceCallMessageOutgoing': undefined;
   'ActionExpiredVoice': undefined;
   'ActionExpiredVideo': undefined;
   'ActionChannelJoinedYou': undefined;
@@ -3557,6 +3560,12 @@ export interface LangPair {
   'ConferenceCallNotAccessible': undefined;
   'ConferenceCallEncryptionFailed': undefined;
   'ConferenceCallEmojiHint': undefined;
+  'ConferenceCallInviteStatus': undefined;
+  'ConferenceCallInviteVideoStatus': undefined;
+  'ConferenceCallStart': undefined;
+  'ConferenceCallCreateFailed': undefined;
+  'ConferenceCallInviteButton': undefined;
+  'ConferenceCallInviteLimit': undefined;
   'MiniAppQrScanUnsupported': undefined;
   'PageTitleInactive': undefined;
   'SettingsKeywordsChatBackground': undefined;
@@ -6630,6 +6639,15 @@ export interface LangPairPluralWithVariables<V = LangVariable> {
   'SeenByUsers': {
     'count': V;
   };
+  'ConferenceCallInviteSent': {
+    'count': V;
+  };
+  'ConferenceCallInviteAlreadyIn': {
+    'count': V;
+  };
+  'ConferenceCallInviteFailed': {
+    'count': V;
+  };
   'PageTitleNotifications': {
     'count': V;
   };
@@ -8335,6 +8353,9 @@ export interface LangPluralKeyGroups {
       | 'Voice'
       | 'GroupCallCamerasNotSending'
       | 'SeenByUsers'
+      | 'ConferenceCallInviteSent'
+      | 'ConferenceCallInviteAlreadyIn'
+      | 'ConferenceCallInviteFailed'
       | 'PageTitleNotifications';
     variables: 'count';
   };

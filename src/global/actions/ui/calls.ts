@@ -1,4 +1,4 @@
-import type { ApiGroupCall, ApiInputGroupCall } from '../../../api/types';
+import type { ApiGroupCall, ApiInputGroupCall, ApiMessage } from '../../../api/types';
 import type { CallSound } from '../../../types';
 import type { RequiredGlobalActions } from '../../index';
 import type {
@@ -10,7 +10,9 @@ import { ARE_CALLS_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import { copyTextToClipboard } from '../../../util/clipboard';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { omit } from '../../../util/iteratees';
+import { Bundles, loadBundle } from '../../../util/moduleLoader';
 import safePlay from '../../../util/safePlay';
+import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { getMainUsername } from '../../helpers';
 import {
@@ -37,6 +39,7 @@ let audioElement: HTMLAudioElement | undefined;
 let loadingParticipantsKey: string | undefined;
 let audioContext: AudioContext | undefined;
 let sounds: Record<CallSound, HTMLAudioElement>;
+let conferenceInviteTimeout: number | undefined;
 
 // Workaround: this function is called once on the first user interaction.
 // After that, it will be possible to play the notification on iOS without problems.
@@ -90,6 +93,43 @@ export function initializeSounds() {
     connect: connectAudio,
     busy: busyAudio,
     ringing: ringingAudio,
+  };
+}
+
+// Rings for the invitation to a conference call until its ring time is over. The server marks an unanswered invitation
+// as missed, which stops the ringing too: the timer is for the case when that edit does not come.
+export function startConferenceInviteRinging<T extends GlobalState>(
+  global: T, message: ApiMessage, callId: string, ringTimeoutMs: number,
+): T {
+  initializeSounds();
+  window.clearTimeout(conferenceInviteTimeout);
+  conferenceInviteTimeout = window.setTimeout(
+    endConferenceInviteRinging, message.date * 1000 + ringTimeoutMs - getServerTime() * 1000,
+  );
+
+  return {
+    ...global,
+    conferenceInvite: { chatId: message.chatId, messageId: message.id, callId },
+  };
+}
+
+function endConferenceInviteRinging() {
+  let global = getGlobal();
+  global = stopConferenceInviteRinging(global);
+  setGlobal(global);
+}
+
+export function stopConferenceInviteRinging<T extends GlobalState>(global: T): T {
+  if (!global.conferenceInvite) return global;
+
+  window.clearTimeout(conferenceInviteTimeout);
+  conferenceInviteTimeout = undefined;
+  // The ringing of a call of two goes on
+  if (!global.phoneCall) sounds?.incoming.pause();
+
+  return {
+    ...global,
+    conferenceInvite: undefined,
   };
 }
 
@@ -249,6 +289,77 @@ addActionHandler('joinConferenceCallByLink', async (global, actions, payload): P
   setGlobal(global);
 
   actions.requestMasterAndJoinGroupCall({ id: groupCall.id, accessHash: groupCall.accessHash, tabId });
+});
+
+// The invitation is addressed by its message to find the call, which is then joined as by a link. The call that is
+// joined already is shown instead.
+addActionHandler('joinConferenceCallByMessage', async (global, actions, payload): Promise<void> => {
+  const { messageId, callId, tabId = getCurrentTabId() } = payload;
+
+  if (global.conferenceInvite?.callId === callId) {
+    global = stopConferenceInviteRinging(global);
+    setGlobal(global);
+  }
+
+  const activeGroupCall = selectActiveGroupCall(global);
+  if (activeGroupCall?.id === callId) {
+    actions.requestMasterAndJoinGroupCall({ id: activeGroupCall.id, accessHash: activeGroupCall.accessHash, tabId });
+    return;
+  }
+
+  // The encryption is loaded for a conference call only
+  const { IS_E2E_CALL_SUPPORTED } = await import('../../../lib/tde2e/e2eCall');
+  if (!IS_E2E_CALL_SUPPORTED) {
+    actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
+    return;
+  }
+
+  global = getGlobal();
+  const groupCall = await fetchGroupCall(global, { inviteMessageId: messageId });
+  if (!groupCall) return;
+
+  actions.requestMasterAndJoinGroupCall({ id: groupCall.id, accessHash: groupCall.accessHash, tabId });
+});
+
+addActionHandler('declineConferenceCallInvite', (global): ActionReturnType => {
+  const { conferenceInvite } = global;
+  if (!conferenceInvite) return undefined;
+
+  void callApi('declineConferenceCallInvite', { messageId: conferenceInvite.messageId });
+  return stopConferenceInviteRinging(global);
+});
+
+// Starts a new conference call, which is joined as it is created
+addActionHandler('startConferenceCall', async (global, actions, payload): Promise<void> => {
+  const { tabId = getCurrentTabId() } = payload || {};
+
+  if (!ARE_CALLS_SUPPORTED) {
+    actions.showNotification({ message: { key: 'GroupCallsUnsupported' }, tabId });
+    return;
+  }
+
+  // The call that is going on is shown instead
+  if (global.phoneCall || global.groupCalls.activeGroupCallId) {
+    actions.toggleGroupCallPanel({ force: false, tabId });
+    return;
+  }
+
+  // Before anything is awaited, while the click still allows the sound to start
+  createAudioElement();
+  initializeSounds();
+
+  const { IS_E2E_CALL_SUPPORTED } = await import('../../../lib/tde2e/e2eCall');
+  if (!IS_E2E_CALL_SUPPORTED) {
+    removeGroupCallAudioElement();
+    actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
+    return;
+  }
+
+  global = getGlobal();
+  void checkNavigatorUserMediaPermissions(global, actions, true, tabId);
+
+  await loadBundle(Bundles.Calls);
+  actions.createConferenceCall({ tabId });
 });
 
 addActionHandler('requestMasterAndJoinGroupCall', (global, actions, payload): ActionReturnType => {

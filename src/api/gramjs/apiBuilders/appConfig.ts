@@ -155,6 +155,8 @@ export interface GramJsAppConfig extends LimitsConfig {
   aicompose_tone_title_length_max?: number;
   aicompose_tone_prompt_length_max?: number;
   bot_allowed_suffixes?: string[];
+  call_requests_disabled?: boolean;
+  conference_call_size_limit?: number;
 }
 
 function buildEmojiSounds(appConfig: GramJsAppConfig) {
@@ -328,6 +330,8 @@ export function buildAppConfig(json: GramJs.TypeJSONValue, hash: number): ApiApp
     aiComposeToneTitleLengthMax: appConfig.aicompose_tone_title_length_max,
     aiComposeTonePromptLengthMax: appConfig.aicompose_tone_prompt_length_max,
     botAllowedSuffixes: appConfig.bot_allowed_suffixes,
+    areCallRequestsDisabled: appConfig.call_requests_disabled,
+    conferenceCallSizeLimit: appConfig.conference_call_size_limit,
   };
 
   return {

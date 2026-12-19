@@ -314,7 +314,7 @@ export function buildApiUrlAuthResult(result: GramJs.TypeUrlAuthResult): ApiUrlA
 export function buildApiConfig(config: GramJs.Config): ApiConfig {
   const {
     testMode, expires, gifSearchUsername, chatSizeMax, autologinToken, reactionsDefault,
-    messageLengthMax, editTimeLimit, forwardedCountMax, ratingEDecay,
+    messageLengthMax, editTimeLimit, forwardedCountMax, ratingEDecay, callRingTimeoutMs,
   } = config;
   const defaultReaction = reactionsDefault && buildApiReaction(reactionsDefault);
   return {
@@ -328,6 +328,7 @@ export function buildApiConfig(config: GramJs.Config): ApiConfig {
     editTimeLimit,
     maxForwardedCount: forwardedCountMax,
     ratingEDecay,
+    callRingTimeoutMs,
   };
 }
 

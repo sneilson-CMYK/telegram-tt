@@ -21,6 +21,7 @@ import {
   isOwnMessage,
   isServiceNotificationMessage,
 } from '../../global/helpers';
+import { checkIsCallAction } from '../../global/helpers/calls';
 import { getPeerTitle } from '../../global/helpers/peers';
 import { getMessageForumTopicId, isMessageInForumTopic } from '../../global/helpers/replies';
 import { selectChatMessage, selectSender } from '../../global/selectors';
@@ -373,7 +374,7 @@ const MessageListContent = ({
         && !isAlbum(senderGroup[0])
         && !isDocumentGroup(senderGroup[0])
         && isActionMessage(senderGroup[0])
-        && senderGroup[0].content.action?.type !== 'phoneCall'
+        && !checkIsCallAction(senderGroup[0].content.action)
       ) {
         const message = senderGroup[0];
         const isLastInList = (

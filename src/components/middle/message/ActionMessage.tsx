@@ -24,6 +24,7 @@ import { MediaViewerOrigin } from '../../../types';
 
 import { MESSAGE_APPEARANCE_DELAY, SERVICE_NOTIFICATIONS_USER_ID } from '../../../config';
 import { getMessageHtmlId, getUserFullName } from '../../../global/helpers';
+import { checkIsCallAction } from '../../../global/helpers/calls';
 import { getPeerTitle } from '../../../global/helpers/peers';
 import { getMessageReplyInfo } from '../../../global/helpers/replies';
 import {
@@ -686,7 +687,7 @@ const ActionMessage = ({
     transferPeerName, isTransferLoading, shouldLoopStickers, isLocal, lang, isInsideTopic,
   ]);
 
-  if ((isInsideTopic && action.type === 'topicCreate') || action.type === 'phoneCall') {
+  if ((isInsideTopic && action.type === 'topicCreate') || checkIsCallAction(action)) {
     return undefined;
   }
 
