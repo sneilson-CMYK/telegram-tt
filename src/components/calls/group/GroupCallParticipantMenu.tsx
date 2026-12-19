@@ -6,7 +6,7 @@ import type { GroupCallParticipant } from '../../../lib/vibecalls';
 import type { MenuPositionOptions } from '../../ui/Menu';
 
 import { GROUP_CALL_DEFAULT_VOLUME, GROUP_CALL_VOLUME_MULTIPLIER } from '../../../config';
-import { selectActiveGroupCall, selectIsAdminInActiveGroupCall } from '../../../global/selectors/calls';
+import { selectGroupCall, selectIsAdminInGroupCall } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
 import { LOCAL_TGS_URLS } from '../../common/helpers/animatedAssets';
 
@@ -25,6 +25,7 @@ const SPEAKER_ICON_ENABLED_SEGMENT: [number, number] = [17, 34];
 
 type OwnProps =
   {
+    groupCallId: string;
     participant?: GroupCallParticipant;
     // Offered where the camera has no pin button of its own, as in the list of participants
     canPinCamera?: boolean;
@@ -52,6 +53,7 @@ const VOLUME_CHANGE_THROTTLE = 500;
 const SPEAKER_ICON_SIZE = 24;
 
 const GroupCallParticipantMenu = ({
+  groupCallId,
   participant,
   canPinCamera,
   isCameraPinned,
@@ -123,6 +125,7 @@ const GroupCallParticipantMenu = ({
   const handleCancelRequestToSpeak = useLastCallback((e: React.SyntheticEvent<any>) => {
     e.stopPropagation();
     requestToSpeak({
+      groupCallId,
       value: false,
     });
     onClose();
@@ -139,6 +142,7 @@ const GroupCallParticipantMenu = ({
     }
 
     toggleGroupCallMute({
+      groupCallId,
       participantId: id!,
       value: isAdmin ? !shouldRaiseHand : !isMutedByMe,
     });
@@ -147,7 +151,7 @@ const GroupCallParticipantMenu = ({
   // Shows the participant's profile in the main window, which the call window makes way for
   const handleOpenProfile = useLastCallback((e: React.SyntheticEvent<any>) => {
     e.stopPropagation();
-    toggleGroupCallPanel({ force: true });
+    toggleGroupCallPanel({ groupCallId, force: true });
     openChatWithInfo({
       id,
     });
@@ -167,11 +171,13 @@ const GroupCallParticipantMenu = ({
     runThrottled(() => {
       if (value === VOLUME_ZERO) {
         toggleGroupCallMute({
+          groupCallId,
           participantId: id!,
           value: true,
         });
       } else {
         setGroupCallParticipantVolume({
+          groupCallId,
           participantId: id!,
           volume: Math.floor(value * GROUP_CALL_VOLUME_MULTIPLIER),
         });
@@ -262,10 +268,10 @@ const GroupCallParticipantMenu = ({
 };
 
 export default memo(withGlobal<OwnProps>(
-  (global): Complete<StateProps> => {
+  (global, { groupCallId }): Complete<StateProps> => {
     return {
-      isAdmin: selectIsAdminInActiveGroupCall(global),
-      chatId: selectActiveGroupCall(global)?.chatId,
+      isAdmin: selectIsAdminInGroupCall(global, groupCallId),
+      chatId: selectGroupCall(global, groupCallId)?.chatId,
     };
   },
 )(GroupCallParticipantMenu));

@@ -10,6 +10,8 @@ export type ConferenceInviteDecision = 'ring' | 'decline';
 
 // The time a call rings when the server config does not tell it, as TDLib takes it
 export const DEFAULT_CALL_RING_TIMEOUT_MS = 90000;
+// A conference call that is being created goes by this ID until the server gives it its own
+export const UNCREATED_CONFERENCE_CALL_ID = 'uncreatedConferenceCall';
 
 // A conference call's link, `https://t.me/call/<slug>` or `tg://call?slug=<slug>`, with a slug of base64url characters
 const RE_CONFERENCE_CALL_LINK = /^(?:https?:\/\/)?(?:t\.me|telegram\.(?:me|dog))\/call\/([\w-]+)(?:[/?#]|$)/i;
@@ -33,7 +35,7 @@ export function getConferenceCallMessageState({
 // not take calls, the user is in that call already, it rings already, or it is older than the time a call rings. While
 // the user is in another call, it is declined.
 export function getConferenceInviteDecision({
-  message, currentUserId, serverTime, ringTimeoutMs, activeGroupCallId, ringingCallId, isInCall,
+  message, currentUserId, serverTime, ringTimeoutMs, isCallJoined, ringingCallId, isInCall,
   areCallRequestsDisabled,
 }: {
   message: ApiMessage;
@@ -41,7 +43,8 @@ export function getConferenceInviteDecision({
   // In seconds, as message dates are
   serverTime: number;
   ringTimeoutMs: number;
-  activeGroupCallId?: string;
+  // The user is in the call that the message invites to
+  isCallJoined?: boolean;
   ringingCallId?: string;
   // In a call of two or in any group call
   isInCall: boolean;
@@ -51,7 +54,7 @@ export function getConferenceInviteDecision({
   if (action?.type !== 'conferenceCall' || getConferenceCallMessageState(action) !== 'invitation') return undefined;
   if (message.isOutgoing || message.senderId === currentUserId || message.chatId === currentUserId) return undefined;
   if (areCallRequestsDisabled) return undefined;
-  if (action.callId === activeGroupCallId || action.callId === ringingCallId) return undefined;
+  if (isCallJoined || action.callId === ringingCallId) return undefined;
   // An invitation that is too old to ring is left to the server, which marks it as missed. This also keeps the ones
   // that come as the app catches up from being declined.
   if (message.date * 1000 + ringTimeoutMs < serverTime * 1000) return undefined;

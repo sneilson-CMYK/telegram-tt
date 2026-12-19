@@ -44,8 +44,9 @@
   height: 1rem;
 }
 
+// The call bar has a row for each call whose window the main page does not show
 .has-call-header {
-  --call-header-height: 2rem;
+  --call-header-height: calc(var(--call-header-row-count, 1) * 2rem);
 
   #FoldersSidebar {
     height: calc(100% - var(--call-header-height) - 2rem);

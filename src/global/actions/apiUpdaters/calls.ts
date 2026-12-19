@@ -19,7 +19,9 @@ import {
 } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
 import { selectChat, selectChatMessage } from '../../selectors';
-import { selectGroupCall, selectPhoneCallUser } from '../../selectors/calls';
+import {
+  selectGroupCall, selectHasActiveGroupCall, selectIsGroupCallActive, selectPhoneCallUser,
+} from '../../selectors/calls';
 import {
   checkNavigatorUserMediaPermissions, initializeSounds, startConferenceInviteRinging, stopConferenceInviteRinging,
 } from '../ui/calls';
@@ -41,13 +43,15 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       }
 
       if (isDiscarded) {
-        if (call.id !== global.groupCalls.activeGroupCallId) {
+        if (!selectIsGroupCallActive(global, call.id)) {
           return removeGroupCall(global, call.id);
         }
 
         // Leaving updates the global state on its own, so the chat flags are saved first
         setGlobal(global);
-        if ('leaveGroupCall' in actions) actions.leaveGroupCall({ shouldRemove: true, tabId: getCurrentTabId() });
+        if ('leaveGroupCall' in actions) {
+          actions.leaveGroupCall({ groupCallId: call.id, shouldRemove: true, tabId: getCurrentTabId() });
+        }
         return undefined;
       }
 
@@ -100,16 +104,15 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
         }, true);
       }
 
-      // The call that is joined loads all of its participants, a page after another: the ones with a camera can be
-      // on any page, and the list that loads more as it is scrolled may be out of sight. The last page names no
-      // next one.
+      // A joined call loads all of its participants, a page after another: the ones with a camera can be on any
+      // page, and the list that loads more as it is scrolled may be out of sight. The last page names no next one.
       const loadedCount = Object.keys(groupCall?.participants || {}).length;
       const shouldLoadMore = Boolean(nextOffset) && nextOffset !== prevNextOffset
-        && groupCallId === global.groupCalls.activeGroupCallId && loadedCount < GROUP_CALL_PARTICIPANTS_AUTOLOAD_LIMIT;
+        && selectIsGroupCallActive(global, groupCallId) && loadedCount < GROUP_CALL_PARTICIPANTS_AUTOLOAD_LIMIT;
       if (!shouldLoadMore) return global;
 
       setGlobal(global);
-      actions.loadMoreGroupCallParticipants();
+      actions.loadMoreGroupCallParticipants({ groupCallId });
       return undefined;
     }
     case 'updateGroupCallMessage': {
@@ -162,7 +165,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
       // Another call (P2P or group) is already active: auto-discard the new incoming call as busy.
       const isInOtherPhoneCall = Boolean(phoneCall?.id) && call.id !== phoneCall.id;
-      const isInGroupCall = Boolean(global.groupCalls.activeGroupCallId) && !phoneCall;
+      const isInGroupCall = selectHasActiveGroupCall(global) && !phoneCall;
       if (isInOtherPhoneCall || isInGroupCall) {
         if (call.state !== 'discarded') {
           callApi('discardCall', {
@@ -242,9 +245,9 @@ async function handleConferenceInvite(newMessage: ApiMessage) {
     currentUserId: global.currentUserId,
     serverTime: getServerTime(),
     ringTimeoutMs,
-    activeGroupCallId: global.groupCalls.activeGroupCallId,
+    isCallJoined: selectIsGroupCallActive(global, action.callId),
     ringingCallId: global.conferenceInvite?.callId,
-    isInCall: Boolean(global.phoneCall || global.groupCalls.activeGroupCallId),
+    isInCall: Boolean(global.phoneCall) || selectHasActiveGroupCall(global),
     areCallRequestsDisabled: global.appConfig.areCallRequestsDisabled,
   });
 

@@ -9,13 +9,15 @@ const REQUEST_TO_SPEAK_THROTTLE = 3000;
 // A press held longer than this talks until it is let go
 const HOLD_TO_SPEAK_TIME = 200;
 
-// What one's own microphone button does: muting and unmuting with a click, talking while it is held down, and asking
-// to speak when the admins have muted one. Shared by every microphone button of the call.
+// What one's own microphone button in the call does: muting and unmuting with a click, talking while it is held down,
+// and asking to speak when the admins have muted one. Shared by every microphone button of the call.
 export default function useGroupCallMicrophone({
+  groupCallId,
   noAudioStream,
   canSelfUnmute,
   isMuted,
 }: {
+  groupCallId: string;
   noAudioStream: boolean;
   canSelfUnmute?: boolean;
   isMuted?: boolean;
@@ -28,14 +30,14 @@ export default function useGroupCallMicrophone({
 
   const toggleMute = useLastCallback(() => {
     vibrateShort();
-    toggleGroupCallMute();
+    toggleGroupCallMute({ groupCallId });
   });
 
   const handleMouseDown = useLastCallback(() => {
     if (shouldRaiseHand) {
       if (isRequestingToSpeak) return;
       vibrateShort();
-      requestToSpeak();
+      requestToSpeak({ groupCallId });
       setIsRequestingToSpeak(true);
       setTimeout(() => {
         setIsRequestingToSpeak(false);

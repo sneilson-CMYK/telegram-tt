@@ -317,7 +317,8 @@ type InvokeRequestParams = {
   shouldIgnoreErrors?: boolean;
   abortControllerChatId?: string;
   abortControllerThreadId?: ThreadId;
-  abortControllerGroup?: 'call';
+  // The requests of the group are aborted together, see `abortRequestGroup`
+  abortControllerGroup?: string;
   shouldRetryOnTimeout?: boolean;
 };
 

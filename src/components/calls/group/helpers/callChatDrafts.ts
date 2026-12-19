@@ -1,21 +1,20 @@
-// What is typed to each participant in the call's chat, kept in memory for the call. It outlives the chat panel,
-// which comes and goes with the layout, and a rejoin of the same call.
-let draftsCallId: string | undefined;
-const drafts = new Map<string, string>();
+// What is typed to each participant in a call's chat, by the call, kept in memory. It outlives the chat panel, which
+// comes and goes with the layout, and a rejoin of the same call. Another call does not show it.
+const draftsByCallId = new Map<string, Map<string, string>>();
 
-// Drops the drafts of another call
-export function keepCallChatDraftsFor(callId: string) {
-  if (draftsCallId === callId) return;
-
-  draftsCallId = callId;
-  drafts.clear();
+export function getCallChatDraft(callId: string, peerId: string) {
+  return draftsByCallId.get(callId)?.get(peerId) || '';
 }
 
-export function getCallChatDraft(peerId: string) {
-  return drafts.get(peerId) || '';
-}
+export function setCallChatDraft(callId: string, peerId: string, text: string) {
+  let drafts = draftsByCallId.get(callId);
+  if (!drafts) {
+    if (!text) return;
 
-export function setCallChatDraft(peerId: string, text: string) {
+    drafts = new Map();
+    draftsByCallId.set(callId, drafts);
+  }
+
   if (text) {
     drafts.set(peerId, text);
   } else {

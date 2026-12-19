@@ -13,6 +13,7 @@ import { batchMessageStoreUpdates, updateMessageStore } from './reducers/message
 import { initializeChatMediaSearchResults } from './reducers/middleSearch';
 import { updateTabState } from './reducers/tabs';
 import { replaceTabThreadParam, replaceThreadLocalStateParam } from './reducers/threads';
+import { selectHasActiveGroupCall } from './selectors/calls';
 import { selectThreadLocalStateParam } from './selectors/threads';
 import { initSharedState } from './shared/sharedStateConnector';
 import { initCache } from './cache';
@@ -149,10 +150,10 @@ addActionHandler('requestMasterAndCallAction', async (
     return;
   }
 
-  if (global.phoneCall || global.groupCalls.activeGroupCallId) {
+  if (global.phoneCall || selectHasActiveGroupCall(global)) {
     await loadBundle(Bundles.Calls);
     if ('hangUp' in actions) actions.hangUp({ tabId });
-    if ('leaveGroupCall' in actions) actions.leaveGroupCall({ tabId });
+    if ('leaveAllGroupCalls' in actions) actions.leaveAllGroupCalls({ tabId });
   } else {
     reestablishMasterToSelf();
   }

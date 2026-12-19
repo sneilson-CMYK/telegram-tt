@@ -1,6 +1,6 @@
 export {
   cancelWebTokenAuthorization, destroy, disconnect, downloadMedia, fetchCurrentUser, repairFileReference,
-  abortChatRequests, abortRequestGroup,
+  abortChatRequests,
   setForceHttpTransport, setShouldDebugExportedSenders, setAllowHttpTransport, requestChannelDifference,
   setOpenedChannelIds, setLanguageCode,
 } from './client';

@@ -120,7 +120,8 @@ type StateProps = {
   shouldSkipHistoryAnimations?: boolean;
   openedStickerSetShortName?: string;
   openedCustomEmojiSetIds?: string[];
-  activeGroupCallId?: string;
+  // The joined group calls, in the tab that holds the calls
+  activeGroupCallIds?: string[];
   wasTimeFormatSetManually?: boolean;
   isPhoneCallActive?: boolean;
   isConferenceInviteRinging?: boolean;
@@ -171,7 +172,7 @@ const Main = ({
   isMediaViewerOpen,
   isStoryViewerOpen,
   isForwardModalOpen,
-  activeGroupCallId,
+  activeGroupCallIds,
   isHistoryCalendarOpen,
   shouldSkipHistoryAnimations,
   limitReached,
@@ -667,8 +668,8 @@ const Main = ({
         customEmojiSetIds={openedCustomEmojiSetIds}
         onClose={handleCustomEmojiSetsModalClose}
       />
-      {activeGroupCallId && <GroupCall groupCallId={activeGroupCallId} />}
-      <ActiveCallHeader isActive={Boolean(activeGroupCallId || isPhoneCallActive)} />
+      {activeGroupCallIds?.map((id) => <GroupCall key={id} groupCallId={id} />)}
+      <ActiveCallHeader isActive={Boolean(activeGroupCallIds?.length || isPhoneCallActive)} />
       <NewContactModal
         isOpen={Boolean(newContactUserId || newContactByPhoneNumber)}
         userId={newContactUserId}
@@ -762,7 +763,7 @@ export default memo(withGlobal<OwnProps>(
       shouldSkipHistoryAnimations,
       openedStickerSetShortName,
       openedCustomEmojiSetIds,
-      activeGroupCallId: isMasterTab ? global.groupCalls.activeGroupCallId : undefined,
+      activeGroupCallIds: isMasterTab ? global.groupCalls.activeGroupCallIds : undefined,
       withInterfaceAnimations: selectCanAnimateInterface(global),
       wasTimeFormatSetManually,
       isPhoneCallActive: isMasterTab ? Boolean(global.phoneCall) : undefined,

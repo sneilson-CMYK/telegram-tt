@@ -15,18 +15,20 @@ import safePlay from '../../../util/safePlay';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { getMainUsername } from '../../helpers';
-import { checkCanUpgradePhoneCall } from '../../helpers/calls';
+import { checkCanUpgradePhoneCall, UNCREATED_CONFERENCE_CALL_ID } from '../../helpers/calls';
 import {
   addActionHandler, getGlobal,
   setGlobal,
 } from '../../index';
-import { updateGroupCall } from '../../reducers/calls';
+import { addActiveGroupCall, updateGroupCall } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
 import {
   selectChat, selectChatFullInfo, selectIsCurrentUserFrozen,
   selectTabState, selectUser,
 } from '../../selectors';
-import { selectActiveGroupCall, selectChatGroupCall, selectGroupCall } from '../../selectors/calls';
+import {
+  selectActiveConferenceCall, selectChatGroupCall, selectGroupCall, selectIsGroupCallActive,
+} from '../../selectors/calls';
 import { fetchChatByUsername, loadFullChat } from '../api/chats';
 
 // This is a tiny MP3 file that is silent - retrieved from https://bigsoundbank.com and then modified
@@ -35,15 +37,24 @@ const silentSound = 'data:audio/mpeg;base64,SUQzBAAAAAABEVRYWFgAAAAtAAADY29tbWVu
 
 const MEDIA_PERMISSION_ERRORS = new Set(['NotAllowedError', 'SecurityError']);
 
-let audioElement: HTMLAudioElement | undefined;
-// The page of a call's participants that is being loaded
-let loadingParticipantsKey: string | undefined;
-let audioContext: AudioContext | undefined;
+type GroupCallAudio = {
+  element: HTMLAudioElement;
+  context: AudioContext;
+};
+
+// What each joined call plays the others through, by the call. Each call sets the element's stream, so they cannot
+// share one. It is made within the click that joins the call, as only then may its sound start, and is bound to the
+// call once the call is known. A conference call that is being started has it under `UNCREATED_CONFERENCE_CALL_ID`.
+const audioByGroupCallId = new Map<string, GroupCallAudio>();
+// The pages of the calls' participants that are being loaded
+const loadingParticipantsKeys = new Set<string>();
 let sounds: Record<CallSound, HTMLAudioElement>;
+// The calls whose connection is being restored. The connecting sound loops while there is one.
+const connectingSoundCallIds = new Set<string>();
 // A conference call whose start neither made a call nor failed in this time can be started again
 const CONFERENCE_CALL_START_TIMEOUT = 30000;
 let conferenceInviteTimeout: number | undefined;
-// When the last conference call was started, until it is created or fails
+// When the last conference call was started, until it is created or given up on
 let startingConferenceCallTime: number | undefined;
 
 // Workaround: this function is called once on the first user interaction.
@@ -174,9 +185,21 @@ function requestGroupCallParticipants(
 }
 
 addActionHandler('toggleGroupCallPanel', (global, actions, payload): ActionReturnType => {
-  const { force, tabId = getCurrentTabId() } = payload || {};
+  const { groupCallId, force, tabId = getCurrentTabId() } = payload || {};
+  const { isCallPanelVisible, shownGroupCallId } = selectTabState(global, tabId);
+
+  // Another call takes the place of the one the main page shows. Collapsing a call that is not there changes nothing.
+  if (groupCallId && groupCallId !== shownGroupCallId) {
+    if (force) return undefined;
+
+    return updateTabState(global, {
+      shownGroupCallId: groupCallId,
+      isCallPanelVisible: false,
+    }, tabId);
+  }
+
   return updateTabState(global, {
-    isCallPanelVisible: 'force' in (payload || {}) ? force : !selectTabState(global, tabId).isCallPanelVisible,
+    isCallPanelVisible: 'force' in (payload || {}) ? force : !isCallPanelVisible,
   }, tabId);
 });
 
@@ -205,8 +228,8 @@ addActionHandler('createGroupCall', async (global, actions, payload): Promise<vo
 });
 
 addActionHandler('createGroupCallInviteLink', async (global, actions, payload): Promise<void> => {
-  const { tabId = getCurrentTabId() } = payload || {};
-  const groupCall = selectActiveGroupCall(global);
+  const { groupCallId, tabId = getCurrentTabId() } = payload;
+  const groupCall = selectGroupCall(global, groupCallId);
 
   // A conference call has a link of its own
   if (groupCall?.isConference) {
@@ -306,9 +329,9 @@ addActionHandler('joinConferenceCallByMessage', async (global, actions, payload)
     setGlobal(global);
   }
 
-  const activeGroupCall = selectActiveGroupCall(global);
-  if (activeGroupCall?.id === callId) {
-    actions.requestMasterAndJoinGroupCall({ id: activeGroupCall.id, accessHash: activeGroupCall.accessHash, tabId });
+  const joinedGroupCall = selectIsGroupCallActive(global, callId) ? selectGroupCall(global, callId) : undefined;
+  if (joinedGroupCall) {
+    actions.requestMasterAndJoinGroupCall({ id: joinedGroupCall.id, accessHash: joinedGroupCall.accessHash, tabId });
     return;
   }
 
@@ -350,9 +373,16 @@ addActionHandler('startConferenceCall', async (global, actions, payload): Promis
   if (isPhoneCallUpgrade && !checkCanUpgradePhoneCall(global.phoneCall)) return;
   const upgradedPhoneCallId = isPhoneCallUpgrade ? global.phoneCall!.id : undefined;
 
-  // The call that is going on is shown instead
-  if ((global.phoneCall && !upgradedPhoneCallId) || global.groupCalls.activeGroupCallId) {
+  // The call of two that is going on is shown instead
+  if (global.phoneCall && !upgradedPhoneCallId) {
     actions.toggleGroupCallPanel({ force: false, tabId });
+    return;
+  }
+
+  // The encryption serves one call at a time, so the joined conference call is shown instead. The other calls go on.
+  const conferenceCall = selectActiveConferenceCall(global);
+  if (conferenceCall) {
+    actions.toggleGroupCallPanel({ groupCallId: conferenceCall.id, force: false, tabId });
     return;
   }
 
@@ -361,12 +391,12 @@ addActionHandler('startConferenceCall', async (global, actions, payload): Promis
   startingConferenceCallTime = Date.now();
 
   // Before anything is awaited, while the click still allows the sound to start
-  createAudioElement();
+  bindGroupCallAudio(UNCREATED_CONFERENCE_CALL_ID, createGroupCallAudio());
   initializeSounds();
 
   const { IS_E2E_CALL_SUPPORTED } = await import('../../../lib/tde2e/e2eCall');
   if (!IS_E2E_CALL_SUPPORTED) {
-    removeGroupCallAudioElement();
+    removeGroupCallAudio(UNCREATED_CONFERENCE_CALL_ID);
     actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
     return;
   }
@@ -399,6 +429,7 @@ addActionHandler('requestMasterAndAcceptCall', (global, actions, payload): Actio
   });
 });
 
+// Joins the call next to the joined ones, and shows it in the main page. A call that is joined already is shown.
 addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void> => {
   const {
     chatId, id, accessHash, inviteHash, tabId = getCurrentTabId(),
@@ -417,43 +448,23 @@ addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void
     return;
   }
 
-  createAudioElement();
+  // Before anything is awaited, while the click still allows the sound to start
+  const audio = createGroupCallAudio();
 
   initializeSounds();
   global = getGlobal();
   void checkNavigatorUserMediaPermissions(global, actions, true, tabId);
 
-  const { groupCalls: { activeGroupCallId } } = global;
   let groupCall = id ? selectGroupCall(global, id) : selectChatGroupCall(global, chatId!);
-
-  if (groupCall && groupCall.id === activeGroupCallId) {
-    actions.toggleGroupCallPanel({ tabId });
-    return;
-  }
-
-  if (activeGroupCallId) {
-    if ('leaveGroupCall' in actions) {
-      actions.leaveGroupCall({
-        rejoin: payload,
-        tabId,
-      });
-    }
-    return;
-  }
-
-  if (groupCall && activeGroupCallId === groupCall.id) {
-    actions.toggleGroupCallPanel({ tabId });
-    return;
-  }
 
   if (!groupCall && (!id || !accessHash) && chatId) {
     const chat = selectChat(global, chatId);
 
-    if (!chat) return;
-
-    await loadFullChat(global, actions, chat);
-    global = getGlobal();
-    groupCall = selectChatGroupCall(global, chatId);
+    if (chat) {
+      await loadFullChat(global, actions, chat);
+      global = getGlobal();
+      groupCall = selectChatGroupCall(global, chatId);
+    }
   } else if (!groupCall && id && accessHash) {
     groupCall = await fetchGroupCall(global, {
       id,
@@ -461,9 +472,27 @@ addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void
     });
   }
 
-  if (!groupCall) return;
-
   global = getGlobal();
+  if (!groupCall || selectIsGroupCallActive(global, groupCall.id)) {
+    releaseGroupCallAudio(audio);
+    if (groupCall) actions.toggleGroupCallPanel({ groupCallId: groupCall.id, force: false, tabId });
+    return;
+  }
+
+  // The encryption serves one call at a time. A conference call takes the place of the conference call that is joined
+  // or being created, which is left first, and the other calls go on.
+  const conferenceCallId = groupCall.isConference ? (
+    selectActiveConferenceCall(global)?.id
+    ?? (checkIsConferenceCallStarting() ? UNCREATED_CONFERENCE_CALL_ID : undefined)
+  ) : undefined;
+  if (conferenceCallId) {
+    releaseGroupCallAudio(audio);
+    if ('leaveGroupCall' in actions) {
+      actions.leaveGroupCall({ groupCallId: conferenceCallId, rejoin: payload, tabId });
+    }
+    return;
+  }
+
   global = updateGroupCall(
     global,
     groupCall.id,
@@ -475,28 +504,37 @@ addActionHandler('joinGroupCall', async (global, actions, payload): Promise<void
     undefined,
     groupCall.participantsCount + 1,
   );
-  global = {
-    ...global,
-    groupCalls: {
-      ...global.groupCalls,
-      activeGroupCallId: groupCall.id,
-    },
-  };
-
+  // The main page goes on showing the call it shows. The new call's window then finds its own place as it opens: a
+  // window of its own, or the main page after all.
+  const { shownGroupCallId, isCallPanelVisible } = selectTabState(global, tabId);
+  const isOtherCallShown = Boolean(shownGroupCallId) && !isCallPanelVisible
+    && selectIsGroupCallActive(global, shownGroupCallId);
+  global = addActiveGroupCall(global, groupCall.id);
+  // In one step with the call, whose window tells from it where it opens
+  if (!isOtherCallShown) {
+    global = updateTabState(global, { shownGroupCallId: groupCall.id, isCallPanelVisible: false }, tabId);
+  }
   setGlobal(global);
-
-  actions.toggleGroupCallPanel({ force: false, tabId });
+  bindGroupCallAudio(groupCall.id, audio);
 });
 
 addActionHandler('playGroupCallSound', (global, actions, payload): ActionReturnType => {
-  const { sound } = payload;
+  const { sound, groupCallId } = payload;
 
   if (!sounds?.[sound]) {
     return;
   }
 
+  // Any other sound of a call tells that the call is no longer connecting
+  if (groupCallId && sound === 'connecting') {
+    connectingSoundCallIds.add(groupCallId);
+  } else if (groupCallId) {
+    connectingSoundCallIds.delete(groupCallId);
+  }
+
   const doPlay = () => {
-    if (sound !== 'connecting') {
+    // Another call may still be connecting
+    if (sound !== 'connecting' && !connectingSoundCallIds.size) {
       sounds.connecting.pause();
     }
     if (sound !== 'incoming') {
@@ -511,19 +549,20 @@ addActionHandler('playGroupCallSound', (global, actions, payload): ActionReturnT
   doPlay();
 });
 
-addActionHandler('loadMoreGroupCallParticipants', (global): ActionReturnType => {
-  const groupCall = selectActiveGroupCall(global);
-  if (!groupCall) {
+addActionHandler('loadMoreGroupCallParticipants', (global, actions, payload): ActionReturnType => {
+  const { groupCallId } = payload;
+  const groupCall = selectGroupCall(global, groupCallId);
+  if (!groupCall || !selectIsGroupCallActive(global, groupCallId)) {
     return;
   }
 
   // The same page is not asked for twice at a time, as by the list and by the loading of all pages
   const requestKey = `${groupCall.id}_${groupCall.nextOffset || ''}`;
-  if (requestKey === loadingParticipantsKey) return;
+  if (loadingParticipantsKeys.has(requestKey)) return;
 
-  loadingParticipantsKey = requestKey;
+  loadingParticipantsKeys.add(requestKey);
   void requestGroupCallParticipants(groupCall, groupCall.nextOffset).finally(() => {
-    if (loadingParticipantsKey === requestKey) loadingParticipantsKey = undefined;
+    loadingParticipantsKeys.delete(requestKey);
   });
 });
 
@@ -581,27 +620,60 @@ const silence = (ctx: AudioContext) => {
   return new MediaStream([Object.assign((dst as any).stream.getAudioTracks()[0], { enabled: false })]);
 };
 
-function createAudioElement() {
-  const ctx = createAudioContext();
-  audioElement = new Audio();
-  audioContext = ctx;
-  audioElement.srcObject = silence(ctx);
-  safePlay(audioElement);
+function createGroupCallAudio(): GroupCallAudio {
+  const context = createAudioContext();
+  const element = new Audio();
+  element.srcObject = silence(context);
+  safePlay(element);
+
+  return { element, context };
 }
 
-export function getGroupCallAudioElement() {
-  return audioElement;
+function releaseGroupCallAudio({ element, context }: GroupCallAudio) {
+  element.pause();
+  void context.close().catch(() => undefined);
 }
 
-export function getGroupCallAudioContext() {
-  return audioContext;
+function bindGroupCallAudio(groupCallId: string, audio: GroupCallAudio) {
+  const prevAudio = audioByGroupCallId.get(groupCallId);
+  if (prevAudio && prevAudio !== audio) releaseGroupCallAudio(prevAudio);
+
+  audioByGroupCallId.set(groupCallId, audio);
 }
 
-export function removeGroupCallAudioElement() {
-  audioElement?.pause();
-  audioContext = undefined;
-  audioElement = undefined;
-  startingConferenceCallTime = undefined;
+export function getGroupCallAudio(groupCallId: string) {
+  return audioByGroupCallId.get(groupCallId);
+}
+
+// The call is left, or the conference call that was being started is given up on. Its connection is left before.
+export function removeGroupCallAudio(groupCallId: string) {
+  const audio = audioByGroupCallId.get(groupCallId);
+  if (groupCallId === UNCREATED_CONFERENCE_CALL_ID) startingConferenceCallTime = undefined;
+  if (!audio) return;
+
+  audioByGroupCallId.delete(groupCallId);
+  releaseGroupCallAudio(audio);
+}
+
+// A conference call that is created gets its own ID, and keeps its audio
+export function changeGroupCallAudioId(groupCallId: string, newGroupCallId: string) {
+  const audio = audioByGroupCallId.get(groupCallId);
+  if (groupCallId === UNCREATED_CONFERENCE_CALL_ID) startingConferenceCallTime = undefined;
+  if (!audio) return;
+
+  audioByGroupCallId.delete(groupCallId);
+  bindGroupCallAudio(newGroupCallId, audio);
+}
+
+export function checkIsConferenceCallStarting() {
+  return audioByGroupCallId.has(UNCREATED_CONFERENCE_CALL_ID);
+}
+
+// A call that is left plays no connecting sound anymore
+export function stopGroupCallConnectingSound(groupCallId: string) {
+  if (!connectingSoundCallIds.delete(groupCallId) || connectingSoundCallIds.size) return;
+
+  sounds?.connecting.pause();
 }
 
 // Tells when the page is not allowed to use the camera or the microphone. A device that is missing, or busy in

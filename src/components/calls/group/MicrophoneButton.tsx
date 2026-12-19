@@ -3,7 +3,7 @@ import { withGlobal } from '../../../global';
 
 import type { GroupCallConnectionState } from '../../../lib/vibecalls';
 
-import { selectActiveGroupCall, selectGroupCallParticipant } from '../../../global/selectors/calls';
+import { selectGroupCall, selectGroupCallParticipant } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
 import { LOCAL_TGS_URLS } from '../../common/helpers/animatedAssets';
 
@@ -20,6 +20,7 @@ import styles from './MicrophoneButton.module.scss';
 const CONNECTION_STATE_DEFAULT = 'discarded';
 
 type OwnProps = {
+  groupCallId: string;
   className?: string;
 };
 
@@ -34,6 +35,7 @@ type StateProps = {
 const ICON_SIZE = 36;
 
 const MicrophoneButton = ({
+  groupCallId,
   className,
   noAudioStream,
   canSelfUnmute,
@@ -46,7 +48,9 @@ const MicrophoneButton = ({
   // The sound for being allowed to speak plays in the call window, which is there whichever button is shown
   const {
     shouldRaiseHand, isRequestingToSpeak, handleMouseDown, handleMouseUp,
-  } = useGroupCallMicrophone({ noAudioStream, canSelfUnmute, isMuted });
+  } = useGroupCallMicrophone({
+    groupCallId, noAudioStream, canSelfUnmute, isMuted,
+  });
   const prevShouldRaiseHand = usePreviousDeprecated(shouldRaiseHand);
 
   // Voice mini
@@ -109,12 +113,10 @@ const MicrophoneButton = ({
   );
 };
 
-export default memo(withGlobal(
-  (global): Complete<StateProps> => {
-    const groupCall = selectActiveGroupCall(global);
-
-    const { connectionState } = groupCall || {};
-    const meParticipant = groupCall && selectGroupCallParticipant(global, groupCall.id, global.currentUserId!);
+export default memo(withGlobal<OwnProps>(
+  (global, { groupCallId }): Complete<StateProps> => {
+    const { connectionState } = selectGroupCall(global, groupCallId) || {};
+    const meParticipant = selectGroupCallParticipant(global, groupCallId, global.currentUserId!);
 
     const {
       raiseHandRating, hasAudioStream, canSelfUnmute, isMuted,

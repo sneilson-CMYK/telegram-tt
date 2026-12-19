@@ -387,6 +387,8 @@ function unsafeMigrateCache(cached: GlobalState, initialState: GlobalState) {
   delete untypedCached.push;
 
   cached.messageWidgetStorage ||= {};
+  // No call is joined after a reload. A cache from before several calls could be joined has no list of them.
+  cached.groupCalls = { byId: {}, activeGroupCallIds: [] };
   Object.values(cached.chats.fullInfoById).forEach((fullInfo) => {
     fullInfo.isCache = true;
   });
@@ -1096,11 +1098,12 @@ function reduceChatFolders<T extends GlobalState>(global: T): GlobalState['chatF
   };
 }
 
+// No call is joined after a reload
 function reduceGroupCalls<T extends GlobalState>(global: T): GlobalState['groupCalls'] {
   return {
     ...global.groupCalls,
     byId: {},
-    activeGroupCallId: undefined,
+    activeGroupCallIds: [],
   };
 }
 

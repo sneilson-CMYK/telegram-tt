@@ -246,7 +246,11 @@ export type TabState = {
     isLoading?: boolean;
   };
 
+  // The call window of the main page is collapsed to the bar at its top
   isCallPanelVisible?: boolean;
+  // The joined group call whose window the main page has, open unless collapsed. The other joined calls are in their
+  // own windows or in the bar.
+  shownGroupCallId?: string;
   multitabNextAction?: CallbackAction;
   ratingPhoneCall?: ApiPhoneCall;
 

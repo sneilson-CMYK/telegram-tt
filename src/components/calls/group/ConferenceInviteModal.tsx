@@ -6,7 +6,7 @@ import type { GroupCallParticipant } from '../../../lib/vibecalls';
 import { SERVICE_NOTIFICATIONS_USER_ID } from '../../../config';
 import { isDeletedUser, isUserBot } from '../../../global/helpers';
 import { filterPeersByQuery } from '../../../global/helpers/peers';
-import { selectActiveGroupCall } from '../../../global/selectors/calls';
+import { selectGroupCall } from '../../../global/selectors/calls';
 import { unique } from '../../../util/iteratees';
 import sortChatIds from '../../common/helpers/sortChatIds';
 
@@ -20,6 +20,8 @@ import ListItem from '../../ui/ListItem';
 
 type OwnProps = {
   isOpen?: boolean;
+  // The joined conference call that the users are invited to
+  groupCallId?: string;
   // The other user of the call of two that becomes a conference call with the users who are invited
   phoneCallUserId?: string;
   onClose: NoneToVoidFunction;
@@ -46,6 +48,7 @@ const PHONE_CALL_PARTICIPANTS_COUNT = 2;
 // `phoneCallUserId`, they turn the call of two into a conference call instead.
 const ConferenceInviteModal = ({
   isOpen,
+  groupCallId,
   phoneCallUserId,
   currentUserId,
   contactIds,
@@ -104,14 +107,14 @@ const ConferenceInviteModal = ({
 
     if (phoneCallUserId) {
       startConferenceCall({ inviteUserIds: selectedIds, isPhoneCallUpgrade: true });
-    } else {
-      inviteToConferenceCall({ userIds: selectedIds });
+    } else if (groupCallId) {
+      inviteToConferenceCall({ groupCallId, userIds: selectedIds });
     }
     handleClose();
   });
 
   const handleCopyLink = useLastCallback(() => {
-    createGroupCallInviteLink();
+    if (groupCallId) createGroupCallInviteLink({ groupCallId });
   });
 
   return (
@@ -149,8 +152,8 @@ const ConferenceInviteModal = ({
   );
 };
 
-export default memo(withGlobal<OwnProps>((global): Complete<StateProps> => {
-  const groupCall = selectActiveGroupCall(global);
+export default memo(withGlobal<OwnProps>((global, { groupCallId }): Complete<StateProps> => {
+  const groupCall = groupCallId ? selectGroupCall(global, groupCallId) : undefined;
 
   return {
     currentUserId: global.currentUserId,

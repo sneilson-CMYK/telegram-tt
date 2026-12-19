@@ -21,8 +21,22 @@ export function selectGroupCallParticipant<T extends GlobalState>(
   return selectGroupCall(global, groupCallId)?.participants[participantId];
 }
 
-export function selectIsAdminInActiveGroupCall<T extends GlobalState>(global: T): boolean {
-  const chatId = selectActiveGroupCall(global)?.chatId;
+export function selectIsGroupCallActive<T extends GlobalState>(global: T, groupCallId: string) {
+  return global.groupCalls.activeGroupCallIds.includes(groupCallId);
+}
+
+export function selectHasActiveGroupCall<T extends GlobalState>(global: T) {
+  return global.groupCalls.activeGroupCallIds.length > 0;
+}
+
+// The encrypted call among the joined ones. There is one at most, as the encryption serves one call at a time.
+export function selectActiveConferenceCall<T extends GlobalState>(global: T) {
+  const groupCallId = global.groupCalls.activeGroupCallIds.find((id) => selectGroupCall(global, id)?.isConference);
+  return groupCallId ? selectGroupCall(global, groupCallId) : undefined;
+}
+
+export function selectIsAdminInGroupCall<T extends GlobalState>(global: T, groupCallId: string): boolean {
+  const chatId = selectGroupCall(global, groupCallId)?.chatId;
 
   if (!chatId) return false;
 
@@ -30,15 +44,6 @@ export function selectIsAdminInActiveGroupCall<T extends GlobalState>(global: T)
   if (!chat) return false;
 
   return getHasAdminRight(chat, 'manageCall');
-}
-
-export function selectActiveGroupCall<T extends GlobalState>(global: T) {
-  const { groupCalls: { activeGroupCallId } } = global;
-  if (!activeGroupCallId) {
-    return undefined;
-  }
-
-  return selectGroupCall(global, activeGroupCallId);
 }
 
 export function selectPhoneCallUser<T extends GlobalState>(global: T) {
@@ -51,8 +56,8 @@ export function selectPhoneCallUser<T extends GlobalState>(global: T) {
   return selectUser(global, id);
 }
 
-export function selectCanInviteToActiveGroupCall<T extends GlobalState>(global: T) {
-  const groupCall = selectActiveGroupCall(global);
+export function selectCanInviteToGroupCall<T extends GlobalState>(global: T, groupCallId: string) {
+  const groupCall = selectGroupCall(global, groupCallId);
 
   // Anyone in a conference call invites people to it
   if (groupCall?.isConference) {

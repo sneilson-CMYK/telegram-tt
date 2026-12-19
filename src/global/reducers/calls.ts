@@ -103,20 +103,28 @@ export function removeGroupCall<T extends GlobalState>(
   };
 }
 
-export function updateActiveGroupCall<T extends GlobalState>(
-  global: T,
-  groupCallUpdate: Partial<ApiGroupCall>,
-  resetParticipantCount?: number,
-): T {
-  if (!global.groupCalls.activeGroupCallId) {
-    return global;
-  }
+export function addActiveGroupCall<T extends GlobalState>(global: T, groupCallId: string): T {
+  if (global.groupCalls.activeGroupCallIds.includes(groupCallId)) return global;
 
-  return updateGroupCall(global,
-    global.groupCalls.activeGroupCallId,
-    groupCallUpdate,
-    undefined,
-    resetParticipantCount);
+  return {
+    ...global,
+    groupCalls: {
+      ...global.groupCalls,
+      activeGroupCallIds: [...global.groupCalls.activeGroupCallIds, groupCallId],
+    },
+  };
+}
+
+export function removeActiveGroupCall<T extends GlobalState>(global: T, groupCallId: string): T {
+  if (!global.groupCalls.activeGroupCallIds.includes(groupCallId)) return global;
+
+  return {
+    ...global,
+    groupCalls: {
+      ...global.groupCalls,
+      activeGroupCallIds: global.groupCalls.activeGroupCallIds.filter((id) => id !== groupCallId),
+    },
+  };
 }
 
 export function updateGroupCallParticipant<T extends GlobalState>(

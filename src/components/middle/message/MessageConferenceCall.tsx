@@ -1,4 +1,4 @@
-import { memo } from '../../../lib/teact/teact';
+import { memo, useCallback } from '../../../lib/teact/teact';
 import { getActions } from '../../../global';
 
 import type { ApiMessage } from '../../../api/types';
@@ -6,6 +6,7 @@ import type { ApiMessageActionConferenceCall } from '../../../api/types/messageA
 import type { GlobalState } from '../../../global/types';
 
 import { getConferenceCallMessageState } from '../../../global/helpers/calls';
+import { selectIsGroupCallActive } from '../../../global/selectors/calls';
 import { ARE_CALLS_SUPPORTED } from '../../../util/browser/windowEnvironment';
 import buildClassName from '../../../util/buildClassName';
 import { formatTimeDuration } from '../../../util/dates/duration';
@@ -34,12 +35,13 @@ const MessageConferenceCall = ({
   const { joinConferenceCallByMessage } = getActions();
 
   const lang = useLang();
-  const activeGroupCallId = useSelector(selectActiveGroupCallId);
 
   const { isVideo, duration, callId } = conferenceCall;
+  const selectIsJoined = useCallback((global: GlobalState) => selectIsGroupCallActive(global, callId), [callId]);
+  const isJoined = useSelector(selectIsJoined);
   const { isOutgoing } = message;
   const state = getConferenceCallMessageState(conferenceCall);
-  const canJoin = state === 'invitation' || state === 'active' || callId === activeGroupCallId;
+  const canJoin = state === 'invitation' || state === 'active' || isJoined;
 
   const handleJoin = useLastCallback(() => {
     joinConferenceCallByMessage({ messageId: message.id, callId });
@@ -82,9 +84,5 @@ const MessageConferenceCall = ({
     </div>
   );
 };
-
-function selectActiveGroupCallId(global: GlobalState) {
-  return global.groupCalls.activeGroupCallId;
-}
 
 export default memo(MessageConferenceCall);

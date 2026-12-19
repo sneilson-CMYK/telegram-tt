@@ -206,6 +206,7 @@ export const INITIAL_GLOBAL_STATE: GlobalState = {
 
   groupCalls: {
     byId: {},
+    activeGroupCallIds: [],
   },
 
   attachmentSettings: {

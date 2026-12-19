@@ -1,7 +1,7 @@
 import { Api as GramJs } from '../../../lib/gramjs';
 import { generateRandomBigInt, generateRandomInt32 } from '../../../lib/gramjs/Helpers';
 
-import type { JoinGroupCallPayload } from '../../../lib/vibecalls';
+import type { GroupCallConnectionData, JoinGroupCallPayload } from '../../../lib/vibecalls';
 import type {
   ApiChat, ApiGroupCall, ApiInputGroupCall, ApiPeer, ApiPhoneCall, ApiUser,
 } from '../../types';
@@ -17,7 +17,9 @@ import {
 } from '../gramjsBuilders';
 import { deserializeBytes, serializeBytes } from '../helpers/misc';
 import { sendApiUpdate } from '../updates/apiUpdateEmitter';
-import { handleGramJsUpdate, invokeRequest, invokeRequestBeacon } from './client';
+import {
+  abortRequestGroup, handleGramJsUpdate, invokeRequest, invokeRequestBeacon,
+} from './client';
 
 const MAX_SIGNED_INT64 = (1n << 63n) - 1n;
 const UINT64_MOD = 1n << 64n;
@@ -31,6 +33,53 @@ type DhConfig = {
 function buildSignedLong(value: string) {
   const parsed = BigInt(value);
   return parsed > MAX_SIGNED_INT64 ? parsed - UINT64_MOD : parsed;
+}
+
+// The requests of a call that leaving it aborts. Each call has its own, so that leaving one aborts nothing of another.
+function buildGroupCallRequestGroup(callId: string) {
+  return `groupCall${callId}`;
+}
+
+export function abortGroupCallRequests({ call }: { call: ApiGroupCall }) {
+  abortRequestGroup(buildGroupCallRequestGroup(call.id));
+}
+
+// The answer to a join brings the transport of the join's connection in an update that does not tell its call. It is
+// taken out of the answer and sent tagged with the call that was joined, and the rest goes through the updates.
+function handleJoinGroupCallResult(result: GramJs.TypeUpdates, callId: string) {
+  const connectionUpdate = takeGroupCallConnectionUpdate(result);
+  if (!(result instanceof GramJs.UpdateShort) || !connectionUpdate) {
+    handleGramJsUpdate(result);
+  }
+
+  if (!connectionUpdate) return;
+
+  sendApiUpdate({
+    '@type': 'updateGroupCallConnection',
+    groupCallId: callId,
+    ...buildGroupCallConnection(connectionUpdate),
+  });
+}
+
+function takeGroupCallConnectionUpdate(result: GramJs.TypeUpdates) {
+  if (result instanceof GramJs.UpdateShort) {
+    return result.update instanceof GramJs.UpdateGroupCallConnection ? result.update : undefined;
+  }
+
+  if (!('updates' in result)) return undefined;
+
+  const connectionUpdate = result.updates.find((update): update is GramJs.UpdateGroupCallConnection => (
+    update instanceof GramJs.UpdateGroupCallConnection
+  ));
+  result.updates = result.updates.filter((update) => update !== connectionUpdate);
+  return connectionUpdate;
+}
+
+function buildGroupCallConnection(update: GramJs.UpdateGroupCallConnection) {
+  return {
+    data: JSON.parse(update.params.data) as GroupCallConnectionData,
+    presentation: Boolean(update.presentation),
+  };
 }
 
 export async function getGroupCall({
@@ -231,11 +280,14 @@ export async function joinGroupCall({
     block: block !== undefined ? deserializeBytes(block) : undefined,
   }), {
     shouldRetryOnTimeout: true,
-    abortControllerGroup: 'call',
+    abortControllerGroup: buildGroupCallRequestGroup(call.id),
     shouldThrow: block !== undefined,
+    shouldIgnoreUpdates: true,
   });
 
   if (!result) return undefined;
+
+  handleJoinGroupCallResult(result, call.id);
 
   if (result instanceof GramJs.Updates) {
     const update = result.updates.find((u) => u instanceof GramJs.UpdateGroupCall);
@@ -287,7 +339,6 @@ export async function createConferenceCall({
     block: deserializeBytes(block),
     params: new GramJs.DataJSON({ data: JSON.stringify(params) }),
   }), {
-    abortControllerGroup: 'call',
     shouldThrow: true,
     shouldIgnoreUpdates: true,
   });
@@ -303,6 +354,7 @@ export async function createConferenceCall({
     update instanceof GramJs.UpdateGroupCallChainBlocks
   ));
   result.updates = result.updates.filter((update) => !(update instanceof GramJs.UpdateGroupCallChainBlocks));
+  const connectionUpdate = takeGroupCallConnectionUpdate(result);
   handleGramJsUpdate(result);
 
   const callUpdate = result.updates.find((update): update is GramJs.UpdateGroupCall => (
@@ -312,6 +364,8 @@ export async function createConferenceCall({
 
   return {
     groupCall: buildApiGroupCall(callUpdate.call),
+    // The call is known by its ID only from here on, so its connection is applied by the one who created it
+    connection: connectionUpdate ? buildGroupCallConnection(connectionUpdate) : undefined,
     chainBlocks: chainBlocksUpdates.map(({ subChainId, blocks, nextOffset }) => ({
       subChainId,
       blocks: blocks.map(serializeBytes),
@@ -439,19 +493,24 @@ export function sendGroupCallEncryptedMessage({
   });
 }
 
-export function joinGroupCallPresentation({
+export async function joinGroupCallPresentation({
   call, params,
 }: {
   call: ApiGroupCall; params: JoinGroupCallPayload;
 }) {
-  return invokeRequest(new GramJs.phone.JoinGroupCallPresentation({
+  const result = await invokeRequest(new GramJs.phone.JoinGroupCallPresentation({
     call: buildInputGroupCall(call),
     params: new GramJs.DataJSON({
       data: JSON.stringify(params),
     }),
   }), {
-    shouldReturnTrue: true,
+    shouldIgnoreUpdates: true,
   });
+
+  if (!result) return undefined;
+
+  handleJoinGroupCallResult(result, call.id);
+  return true;
 }
 
 export function toggleGroupCallStartSubscription({

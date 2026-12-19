@@ -1086,6 +1086,8 @@ export function updater(update: Update) {
       chatId: peer && !(peer instanceof GramJs.PeerUser) && !liveStory ? getApiChatIdFromMtpPeer(peer) : undefined,
     });
   } else if (update instanceof GramJs.UpdateGroupCallConnection) {
+    // It comes in the answer to a join, which does not tell its call, and the method that joined sends it with its
+    // call. One that comes by itself can only be told from the calls that are joined.
     sendApiUpdate({
       '@type': 'updateGroupCallConnection',
       data: JSON.parse(update.params.data) as GroupCallConnectionData,

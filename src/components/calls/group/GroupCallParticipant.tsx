@@ -28,6 +28,7 @@ import OutlinedMicrophoneIcon from './OutlinedMicrophoneIcon';
 import styles from './GroupCallParticipant.module.scss';
 
 type OwnProps = {
+  groupCallId: string;
   participant: TypeGroupCallParticipant;
   isCompact?: boolean;
   canPinCamera?: boolean;
@@ -43,6 +44,7 @@ type StateProps = {
 };
 
 const GroupCallParticipant = ({
+  groupCallId,
   participant,
   isCompact,
   canPinCamera,
@@ -202,6 +204,7 @@ const GroupCallParticipant = ({
         </span>
       )}
       <GroupCallParticipantMenu
+        groupCallId={groupCallId}
         participant={participant}
         canPinCamera={canPinCamera}
         isCameraPinned={isCameraPinned}

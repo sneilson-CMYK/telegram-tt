@@ -329,7 +329,8 @@ export type GlobalState = {
 
   groupCalls: {
     byId: Record<string, ApiGroupCall>;
-    activeGroupCallId?: string;
+    // The joined calls, in the order they were joined
+    activeGroupCallIds: string[];
   };
 
   scheduledMessages: {

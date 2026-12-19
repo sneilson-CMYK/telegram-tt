@@ -4,7 +4,7 @@ import { getActions, withGlobal } from '../../../global';
 import type { GroupCallParticipant as TypeGroupCallParticipant } from '../../../lib/vibecalls';
 
 import { selectChatLastMessageId, selectPeer } from '../../../global/selectors';
-import { selectActiveGroupCall } from '../../../global/selectors/calls';
+import { selectGroupCall } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
 import { compareFields } from '../../../util/iteratees';
 
@@ -22,6 +22,7 @@ import GroupCallParticipant from './GroupCallParticipant';
 import styles from './GroupCallParticipantList.module.scss';
 
 type OwnProps = {
+  groupCallId: string;
   panelOffset: number;
   isLandscape: boolean;
   pinnableCameraIds: Set<string>;
@@ -53,6 +54,7 @@ const FILTER_LABELS = {
 } as const;
 
 const GroupCallParticipantList = ({
+  groupCallId,
   panelOffset,
   participants,
   participantsCount,
@@ -112,7 +114,7 @@ const GroupCallParticipantList = ({
   });
 
   const handleLoadMoreGroupCallParticipants = useLastCallback(() => {
-    loadMoreGroupCallParticipants();
+    loadMoreGroupCallParticipants({ groupCallId });
   });
 
   const [viewportIds, getMore] = useInfiniteScroll(
@@ -133,6 +135,7 @@ const GroupCallParticipantList = ({
           participants[participantId] && (
             <GroupCallParticipant
               key={participantId}
+              groupCallId={groupCallId}
               teactOrderKey={orderedParticipantIds.indexOf(participantId)}
               participant={participants[participantId]}
               isCompact={isLandscape}
@@ -202,8 +205,8 @@ function compareParticipants(a: TypeGroupCallParticipant, b: TypeGroupCallPartic
 }
 
 export default memo(withGlobal<OwnProps>(
-  (global): Complete<StateProps> => {
-    const { participantsCount, participants } = selectActiveGroupCall(global) || {};
+  (global, { groupCallId }): Complete<StateProps> => {
+    const { participantsCount, participants } = selectGroupCall(global, groupCallId) || {};
 
     const idsWithMessagesKey = Object.values(participants || {})
       .filter(({ id, isUser, isSelf }) => isUser && !isSelf && selectChatLastMessageId(global, id))

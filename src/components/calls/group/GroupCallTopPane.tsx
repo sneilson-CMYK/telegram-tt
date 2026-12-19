@@ -6,7 +6,7 @@ import { getActions, getGlobal, withGlobal } from '../../../global';
 import type { ApiGroupCall } from '../../../api/types';
 
 import { selectChat, selectTabState } from '../../../global/selectors';
-import { selectChatGroupCall } from '../../../global/selectors/calls';
+import { selectChatGroupCall, selectIsGroupCallActive } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
 
 import useFrozenProps from '../../../hooks/useFrozenProps';
@@ -119,11 +119,13 @@ export default memo(withGlobal<OwnProps>(
   (global, { chatId }): Complete<StateProps> => {
     const chat = selectChat(global, chatId)!;
     const groupCall = selectChatGroupCall(global, chatId);
-    const activeGroupCallId = selectTabState(global).isMasterTab ? global.groupCalls.activeGroupCallId : undefined;
+    // The tab that holds the calls has no pane for a call that is joined
+    const isJoined = Boolean(groupCall && selectTabState(global).isMasterTab
+      && selectIsGroupCallActive(global, groupCall.id));
 
     return {
       groupCall,
-      isActive: activeGroupCallId !== groupCall?.id && Boolean(
+      isActive: !isJoined && Boolean(
         groupCall
           ? groupCall.participantsCount > 0 && groupCall.isLoaded
           : chat && chat.isCallNotEmpty && chat.isCallActive,

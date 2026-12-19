@@ -234,7 +234,7 @@ addActionHandler('saveSession', async (global, actions, payload): Promise<void> 
 
 addActionHandler('signOut', async (global, actions, payload): Promise<void> => {
   if ('hangUp' in actions) actions.hangUp({ tabId: getCurrentTabId() });
-  if ('leaveGroupCall' in actions) actions.leaveGroupCall({ tabId: getCurrentTabId() });
+  if ('leaveAllGroupCalls' in actions) actions.leaveAllGroupCalls({ tabId: getCurrentTabId() });
 
   try {
     resetInitialLocationHash();

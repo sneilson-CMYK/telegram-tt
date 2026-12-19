@@ -1,157 +1,86 @@
-import { memo, useEffect } from '../../lib/teact/teact';
+import { memo, useEffect, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiGroupCall, ApiUser } from '../../api/types';
+import type { ApiUser } from '../../api/types';
 
 import { selectTabState } from '../../global/selectors';
-import { selectActiveGroupCall, selectGroupCallParticipant, selectPhoneCallUser } from '../../global/selectors/calls';
+import { selectPhoneCallUser } from '../../global/selectors/calls';
 import buildClassName from '../../util/buildClassName';
-import { getIsCallPoppedOut } from './group/helpers/callPopOut';
+import { getPoppedOutCallIds } from './group/helpers/callPopOut';
 
 import useDerivedState from '../../hooks/useDerivedState';
-import useLang from '../../hooks/useLang';
-import useLastCallback from '../../hooks/useLastCallback';
-import useGroupCallMicrophone from './group/hooks/useGroupCallMicrophone';
 
-import Icon from '../common/icons/Icon';
+import ActiveGroupCallRow from './ActiveGroupCallRow';
 
 import './ActiveCallHeader.scss';
 
 type StateProps = {
   isCallPanelVisible?: boolean;
-  groupCall?: ApiGroupCall;
+  shownGroupCallId?: string;
+  groupCallIds?: string[];
   phoneCallUser?: ApiUser;
-  isConnected?: boolean;
-  hasAudioStream?: boolean;
-  canSelfUnmute?: boolean;
-  isMuted?: boolean;
-  hasRequestedToSpeak?: boolean;
 };
 
+// The bar at the top of the main window, which stands in for each call whose window the main page does not show: one
+// row per call, collapsed or in a window of its own. Clicking a row shows its call in the main page.
 const ActiveCallHeader = ({
-  groupCall,
-  phoneCallUser,
   isCallPanelVisible,
-  isConnected,
-  hasAudioStream,
-  canSelfUnmute,
-  isMuted,
-  hasRequestedToSpeak,
+  shownGroupCallId,
+  groupCallIds,
+  phoneCallUser,
 }: StateProps) => {
-  const { toggleGroupCallPanel, leaveGroupCall, playGroupCallSound } = getActions();
+  const { toggleGroupCallPanel } = getActions();
 
-  const lang = useLang();
-  // While the call is in its own window, this bar stands in for it in the main window
-  const isPoppedOut = useDerivedState(getIsCallPoppedOut);
+  const poppedOutCallIds = useDerivedState(getPoppedOutCallIds);
 
-  const {
-    shouldRaiseHand, isRequestingToSpeak, handleMouseDown, handleMouseUp,
-  } = useGroupCallMicrophone({ noAudioStream: !hasAudioStream, canSelfUnmute, isMuted });
+  const rowGroupCallIds = useMemo(() => {
+    return groupCallIds?.filter((id) => (
+      id !== shownGroupCallId || isCallPanelVisible || poppedOutCallIds.includes(id)
+    )) || [];
+  }, [groupCallIds, shownGroupCallId, isCallPanelVisible, poppedOutCallIds]);
+  const hasPhoneCallRow = Boolean(phoneCallUser && isCallPanelVisible);
+  const rowCount = rowGroupCallIds.length + Number(hasPhoneCallRow);
 
+  // The page makes room for the rows
   useEffect(() => {
-    document.body.classList.toggle('has-call-header', Boolean(isCallPanelVisible));
-    window.tauri?.markTitleBarOverlay(!isCallPanelVisible);
+    document.body.classList.toggle('has-call-header', Boolean(rowCount));
+    document.body.style.setProperty('--call-header-row-count', String(rowCount));
+    window.tauri?.markTitleBarOverlay(!rowCount);
 
     return () => {
       document.body.classList.toggle('has-call-header', false);
+      document.body.style.removeProperty('--call-header-row-count');
       window.tauri?.markTitleBarOverlay(true);
     };
-  }, [isCallPanelVisible]);
+  }, [rowCount]);
 
-  function handleToggleGroupCallPanel() {
+  function handleTogglePhoneCall() {
     toggleGroupCallPanel();
   }
 
-  // The buttons are on the bar, which brings the call back when clicked
-  const stopPropagation = useLastCallback((e: React.SyntheticEvent) => {
-    e.stopPropagation();
-  });
-
-  const handleBringBack = useLastCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    toggleGroupCallPanel();
-  });
-
-  const handleLeaveClick = useLastCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    playGroupCallSound({ sound: 'leave' });
-    leaveGroupCall();
-  });
-
-  if (!groupCall && !phoneCallUser) return undefined;
-
-  const microphoneLabel = shouldRaiseHand
-    ? lang(hasRequestedToSpeak ? 'GroupCallHandRaised' : 'GroupCallRaiseHand')
-    : lang(hasAudioStream ? 'CallMuteAudio' : 'CallUnmuteAudio');
-
   return (
-    <>
-      <div
-        className={buildClassName(
-          'ActiveCallHeader',
-          isCallPanelVisible && 'open',
-        )}
-        onClick={handleToggleGroupCallPanel}
-      >
-        <span className="title">
-          {groupCall && isPoppedOut
-            ? lang('GroupCallPoppedOut')
-            : phoneCallUser?.firstName || groupCall?.title
-              || lang(groupCall?.isConference ? 'ActionConferenceCall' : 'VoipGroupVoiceChat')}
-        </span>
-        {groupCall && (
-          <div className="ActiveCallHeader-actions">
-            <button
-              type="button"
-              className={buildClassName(
-                'ActiveCallHeader-button',
-                !shouldRaiseHand && !hasAudioStream && 'muted',
-                shouldRaiseHand && hasRequestedToSpeak && 'raised',
-              )}
-              disabled={!isConnected}
-              aria-label={microphoneLabel}
-              title={microphoneLabel}
-              onClick={stopPropagation}
-              onMouseDown={handleMouseDown}
-              onMouseUp={handleMouseUp}
-            >
-              <Icon
-                name={shouldRaiseHand
-                  ? (hasRequestedToSpeak || isRequestingToSpeak ? 'hand-stop-filled' : 'hand-stop')
-                  : 'microphone'}
-              />
-              <span>{microphoneLabel}</span>
-            </button>
-            {isPoppedOut && (
-              <button type="button" className="ActiveCallHeader-button" onClick={handleBringBack}>
-                {lang('GroupCallPopOutCallBack')}
-              </button>
-            )}
-            <button type="button" className="ActiveCallHeader-button leave" onClick={handleLeaveClick}>
-              {lang('VoipGroupLeave')}
-            </button>
-          </div>
-        )}
-      </div>
-    </>
+    <div className={buildClassName('ActiveCallHeader', rowCount > 0 && 'open')}>
+      {hasPhoneCallRow && (
+        <div className="ActiveCallHeader-row" onClick={handleTogglePhoneCall}>
+          <span className="title">{phoneCallUser!.firstName}</span>
+        </div>
+      )}
+      {rowGroupCallIds.map((id) => (
+        <ActiveGroupCallRow key={id} groupCallId={id} isPoppedOut={poppedOutCallIds.includes(id)} />
+      ))}
+    </div>
   );
 };
 
 export default memo(withGlobal(
   (global): Complete<StateProps> => {
     const tabState = selectTabState(global);
-    const groupCall = tabState.isMasterTab ? selectActiveGroupCall(global) : undefined;
-    const meParticipant = groupCall && selectGroupCallParticipant(global, groupCall.id, global.currentUserId!);
 
     return {
-      groupCall,
       isCallPanelVisible: tabState.isCallPanelVisible,
+      shownGroupCallId: tabState.shownGroupCallId,
+      groupCallIds: tabState.isMasterTab ? global.groupCalls.activeGroupCallIds : undefined,
       phoneCallUser: tabState.isMasterTab ? selectPhoneCallUser(global) : undefined,
-      isConnected: groupCall?.connectionState === 'connected',
-      hasAudioStream: meParticipant?.hasAudioStream,
-      canSelfUnmute: meParticipant?.canSelfUnmute,
-      isMuted: meParticipant?.isMuted,
-      hasRequestedToSpeak: Boolean(meParticipant?.raiseHandRating),
     };
   },
 )(ActiveCallHeader));

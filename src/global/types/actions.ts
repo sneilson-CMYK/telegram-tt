@@ -2980,33 +2980,49 @@ export interface ActionPayloads {
     accessHash?: string;
     inviteHash?: string;
   } & WithTabId;
+  // One's own microphone, or with `participantId`, someone else's
   toggleGroupCallMute: {
-    participantId: string;
-    value: boolean;
-  } | undefined;
-  toggleGroupCallPresentation: {
+    groupCallId: string;
+    participantId?: string;
     value?: boolean;
-  } | undefined;
+  };
+  toggleGroupCallPresentation: {
+    groupCallId: string;
+    value?: boolean;
+  };
   sendGroupCallMessage: {
+    groupCallId: string;
     text: string;
   };
-  leaveGroupCall: ({
+  leaveGroupCall: {
+    groupCallId: string;
     isFromLibrary?: boolean;
     shouldDiscard?: boolean;
     shouldRemove?: boolean;
+    // The call that is joined once this one is left
     rejoin?: ActionPayloads['joinGroupCall'];
+    isPageUnload?: boolean;
+  } & WithTabId;
+  // Every joined call, and a conference call that is being created
+  leaveAllGroupCalls: ({
     isPageUnload?: boolean;
   } & WithTabId) | undefined;
 
-  toggleGroupCallVideo: undefined;
+  toggleGroupCallVideo: {
+    groupCallId: string;
+  } & WithTabId;
   requestToSpeak: {
-    value: boolean;
-  } | undefined;
+    groupCallId: string;
+    value?: boolean;
+  };
   setGroupCallParticipantVolume: {
+    groupCallId: string;
     participantId: string;
     volume: number;
   };
-  toggleGroupCallPanel: ({ force?: boolean } & WithTabId) | undefined;
+  // Collapses or opens the call window of the main page. With `groupCallId`, the main page shows that call, unless it
+  // is to be collapsed.
+  toggleGroupCallPanel: ({ groupCallId?: string; force?: boolean } & WithTabId) | undefined;
 
   createGroupCall: {
     chatId: string;
@@ -3036,15 +3052,22 @@ export interface ActionPayloads {
     upgradedPhoneCallId?: string;
   } & WithTabId) | undefined;
   inviteToConferenceCall: {
+    groupCallId: string;
     userIds: string[];
   } & WithTabId;
-  createGroupCallInviteLink: WithTabId | undefined;
+  createGroupCallInviteLink: {
+    groupCallId: string;
+  } & WithTabId;
 
-  loadMoreGroupCallParticipants: undefined;
+  loadMoreGroupCallParticipants: {
+    groupCallId: string;
+  };
   loadChatCallFlags: {
     chatIds: string[];
   };
-  connectToActiveGroupCall: WithTabId | undefined;
+  connectToGroupCall: {
+    groupCallId: string;
+  } & WithTabId;
 
   requestCall: {
     userId: string;
@@ -3060,6 +3083,8 @@ export interface ActionPayloads {
   closeCallRatingModal: WithTabId | undefined;
   playGroupCallSound: {
     sound: CallSound;
+    // The group call the sound is for, which keeps the connecting sound apart for each call
+    groupCallId?: string;
   };
   connectToActivePhoneCall: undefined;
 

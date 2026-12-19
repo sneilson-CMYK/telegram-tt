@@ -144,6 +144,6 @@ async function loadPasscodeActions() {
 
 onBeforeUnload(() => {
   const actions = getActions();
-  actions.leaveGroupCall?.({ isPageUnload: true });
+  actions.leaveAllGroupCalls?.({ isPageUnload: true });
   actions.hangUp?.({ isPageUnload: true });
 });

@@ -3,7 +3,7 @@ import '../../../global/actions/calls';
 import {
   memo, useCallback, useEffect, useMemo, useRef, useState,
 } from '../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../global';
+import { getActions, getGlobal, withGlobal } from '../../../global';
 
 import type { GlobalState } from '../../../global/types';
 import type {
@@ -28,10 +28,10 @@ import {
   selectTabState,
 } from '../../../global/selectors';
 import {
-  selectCanInviteToActiveGroupCall,
+  selectCanInviteToGroupCall,
   selectGroupCall,
   selectGroupCallParticipant,
-  selectIsAdminInActiveGroupCall,
+  selectIsAdminInGroupCall,
 } from '../../../global/selectors/calls';
 import { selectThreadReadState } from '../../../global/selectors/threads';
 import { IS_DOCUMENT_PICTURE_IN_PICTURE_SUPPORTED } from '../../../util/browser/windowEnvironment';
@@ -39,7 +39,6 @@ import buildClassName from '../../../util/buildClassName';
 import { compact } from '../../../util/iteratees';
 import { playNotifySound } from '../../../util/notifications';
 import renderText from '../../common/helpers/renderText';
-import { keepCallChatDraftsFor } from './helpers/callChatDrafts';
 import { getCallLayoutPrefs, updateCallLayoutPrefs } from './helpers/callLayoutPrefs';
 import { markGroupCallActive } from './helpers/callPageGuard';
 import { loadCallPins, saveCallPins } from './helpers/callPins';
@@ -111,6 +110,8 @@ const CHAT_CAMERA_PIN_HOLD = 30000;
 // The call's own always-on-top window, until it is resized
 const POP_OUT_WINDOW_OPTIONS = { width: 960, height: 600 };
 const POP_OUT_SIZE_SAVE_THROTTLE = 500;
+// How far apart the ordinary windows of several calls open
+const DETACHED_WINDOW_OFFSET = 32;
 // A connection that stays reconnecting this long is taken as lost, and the call is joined again
 const RECONNECT_TIMEOUT = 15000;
 // Long enough to read why the call goes away for a moment
@@ -135,7 +136,8 @@ export type OwnProps = {
 };
 
 type StateProps = {
-  isCallPanelVisible: boolean;
+  // The main page shows this call's window, see `shownGroupCallId`
+  isShownInPage: boolean;
   connectionState: GroupCallConnectionState;
   title?: string;
   meParticipant?: TypeGroupCallParticipant;
@@ -159,9 +161,12 @@ type StateProps = {
   e2eEmoji?: string;
 };
 
+// How many calls are in ordinary windows of their own
+let detachedWindowsCount = 0;
+
 const GroupCall = ({
   groupCallId,
-  isCallPanelVisible,
+  isShownInPage,
   connectionState,
   participantsCount = 0,
   title,
@@ -184,7 +189,7 @@ const GroupCall = ({
     toggleGroupCallPresentation,
     leaveGroupCall,
     toggleGroupCallPanel,
-    connectToActiveGroupCall,
+    connectToGroupCall,
     showNotification,
     playGroupCallSound,
     createGroupCallInviteLink,
@@ -204,21 +209,19 @@ const GroupCall = ({
   const [isLeaving, setIsLeaving] = useState(false);
   // A reload would drop the call, see `markGroupCallActive`
   useEffect(() => markGroupCallActive(groupCallId), [groupCallId]);
-  // Before the chat reads a draft
-  keepCallChatDraftsFor(groupCallId);
 
   // The call can move to an always-on-top window of its own, which stays in sight over other apps. It opens at the size
-  // it was last left at.
+  // it was last left at. The browser has one such window: another call that asks for it takes it from this one.
   const {
     pictureInPictureWindow, requestPictureInPicture, closePictureInPicture,
-  } = useDocumentPictureInPicture('groupCall', getCallLayoutPrefs().popOutSize || POP_OUT_WINDOW_OPTIONS);
+  } = useDocumentPictureInPicture(`groupCall${groupCallId}`, getCallLayoutPrefs().popOutSize || POP_OUT_WINDOW_OPTIONS);
   // The call can also move to an ordinary window of the system, which goes anywhere on the screen or to another screen
   // and is not kept on top: `detachedWindowRef` from the moment it opens, `detachedWindow` once it has the app's styles.
   const detachedWindowRef = useRef<OwnWindow>();
   const [detachedWindow, setDetachedWindow] = useState<OwnWindow>();
   const callWindow = pictureInPictureWindow || detachedWindow?.window;
   const isPoppedOut = Boolean(callWindow);
-  const isOpen = (!isCallPanelVisible || isPoppedOut) && !isLeaving;
+  const isOpen = (isShownInPage || isPoppedOut) && !isLeaving;
 
   // The ordinary window is also put back where it was
   const saveCallWindowRect = useLastCallback((popOutWindow: Window, isOnTop: boolean) => {
@@ -259,12 +262,12 @@ const GroupCall = ({
 
   // The main window's call bar shows the call's controls while the call is in its own window
   useEffect(() => {
-    setIsCallPoppedOut(isPoppedOut);
-  }, [isPoppedOut]);
+    setIsCallPoppedOut(groupCallId, isPoppedOut);
+  }, [groupCallId, isPoppedOut]);
   useEffect(() => () => {
-    setIsCallPoppedOut(false);
+    setIsCallPoppedOut(groupCallId, false);
     detachedWindowRef.current?.close();
-  }, []);
+  }, [groupCallId]);
 
   const { observe } = useIntersectionObserver({
     rootRef: panelRef,
@@ -380,6 +383,7 @@ const GroupCall = ({
     handleMouseDown: handleMicrophoneMouseDown,
     handleMouseUp: handleMicrophoneMouseUp,
   } = useGroupCallMicrophone({
+    groupCallId,
     noAudioStream: !hasAudioStream,
     canSelfUnmute: meParticipant?.canSelfUnmute,
     isMuted: meParticipant?.isMuted,
@@ -395,11 +399,11 @@ const GroupCall = ({
 
   useEffect(() => {
     if (connectionState === 'connected') {
-      playGroupCallSound({ sound: 'join' });
+      playGroupCallSound({ sound: 'join', groupCallId });
     } else if (connectionState === 'reconnecting') {
-      playGroupCallSound({ sound: 'connecting' });
+      playGroupCallSound({ sound: 'connecting', groupCallId });
     }
-  }, [connectionState]);
+  }, [connectionState, groupCallId]);
 
   // A lost connection is joined again: when it has failed, or has been reconnecting for too long. The call window
   // mounts anew then, and tells from `checkIsCallRejoining` that it is a rejoin.
@@ -411,6 +415,7 @@ const GroupCall = ({
     markCallRejoining(groupCallId, Boolean(isAuto));
     setIsRejoining(true);
     leaveGroupCall({
+      groupCallId,
       rejoin: accessHash ? { id: groupCallId, accessHash, inviteHash } : { chatId, inviteHash },
     });
   });
@@ -447,7 +452,7 @@ const GroupCall = ({
   useEffect(() => {
     if (!isConnectionLost) return undefined;
 
-    if (!canAutoRejoin()) {
+    if (!canAutoRejoin(groupCallId)) {
       setCanRejoinByItself(false);
       return undefined;
     }
@@ -456,7 +461,7 @@ const GroupCall = ({
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [isConnectionLost, rejoin]);
+  }, [groupCallId, isConnectionLost, rejoin]);
 
   const handleToggleFullscreen = useLastCallback(() => {
     if (!containerRef.current || isMobile) return;
@@ -478,7 +483,7 @@ const GroupCall = ({
   });
 
   const handleToggleGroupCallPanel = useLastCallback(() => {
-    toggleGroupCallPanel();
+    toggleGroupCallPanel({ groupCallId });
   });
 
   // A conference call invites people by themselves, with its link among the choices
@@ -486,12 +491,12 @@ const GroupCall = ({
     if (isConference) {
       openInviteModal();
     } else {
-      createGroupCallInviteLink();
+      createGroupCallInviteLink({ groupCallId });
     }
   });
 
   const handleClickVideo = useLastCallback(() => {
-    toggleGroupCallVideo();
+    toggleGroupCallVideo({ groupCallId });
   });
 
   const handleToggleView = useLastCallback(() => {
@@ -513,20 +518,21 @@ const GroupCall = ({
   }, []);
 
   useEffect(() => {
-    connectToActiveGroupCall();
-  }, [connectToActiveGroupCall, groupCallId]);
+    connectToGroupCall({ groupCallId });
+  }, [connectToGroupCall, groupCallId]);
 
   const leave = useLastCallback((shouldDiscard: boolean) => {
     if (isLeaving) return;
 
-    playGroupCallSound({ sound: 'leave' });
+    playGroupCallSound({ sound: 'leave', groupCallId });
     setShouldEndGroupCall(shouldDiscard);
     setIsLeaving(true);
 
-    // The window of its own has no closing animation to wait for
-    if (isPoppedOut) {
+    // The window of its own has no closing animation to wait for, and neither has a call that the main page does not
+    // show
+    if (isPoppedOut || !isShownInPage) {
       closeCallWindow();
-      leaveGroupCall({ shouldDiscard });
+      leaveGroupCall({ groupCallId, shouldDiscard });
     }
   });
 
@@ -552,48 +558,78 @@ const GroupCall = ({
     if (!isFullscreen) openFullscreen();
   });
 
-  const handleToggleDetach = useLastCallback(() => {
-    if (detachedWindowRef.current) {
-      closeCallWindow();
-      return;
-    }
-
+  // Opens the call's ordinary window of the system. A window that the browser blocks gives `false`.
+  const openDetachedWindow = useLastCallback(() => {
     const { detachedRect } = getCallLayoutPrefs();
     const { width, height } = detachedRect || POP_OUT_WINDOW_OPTIONS;
+    // Each further window opens a little down and to the right of where the last one was left
+    const offset = detachedWindowsCount * DETACHED_WINDOW_OFFSET;
     // The window must be asked for right away, within the click
-    const newWindow = openOwnWindow(groupCallTitle, detachedRect?.x, detachedRect?.y, width, height, undefined, () => {
-      if (detachedWindowRef.current === newWindow) detachedWindowRef.current = undefined;
-      setDetachedWindow((current) => (current === newWindow ? undefined : current));
-    });
-    if (!newWindow) {
-      showNotification({ message: { key: 'GroupCallDetachBlocked' } });
-      return;
-    }
+    const newWindow = openOwnWindow(
+      groupCallTitle,
+      detachedRect && detachedRect.x + offset,
+      detachedRect && detachedRect.y + offset,
+      width,
+      height,
+      undefined,
+      () => {
+        detachedWindowsCount--;
+        if (detachedWindowRef.current === newWindow) detachedWindowRef.current = undefined;
+        setDetachedWindow((current) => (current === newWindow ? undefined : current));
+      },
+    );
+    if (!newWindow) return false;
 
+    detachedWindowsCount++;
     closePictureInPicture();
     detachedWindowRef.current = newWindow;
     newWindow.ready.then(() => {
       if (detachedWindowRef.current === newWindow) setDetachedWindow(newWindow);
     }, newWindow.close);
     if (!isFullscreen) openFullscreen();
+    return true;
   });
+
+  const handleToggleDetach = useLastCallback(() => {
+    if (detachedWindowRef.current) {
+      closeCallWindow();
+      return;
+    }
+
+    if (!openDetachedWindow()) showNotification({ message: { key: 'GroupCallDetachBlocked' } });
+  });
+
+  // A call that is joined while the main page shows another one opens in a window of its own, which the browser
+  // allows shortly after the click that joined it. Otherwise it takes the main page. A call that is joined again by
+  // itself has no click, and waits in its bar.
+  useEffect(() => {
+    if (isShownInPage || checkIsCallRejoining(groupCallId)) return;
+
+    const global = getGlobal();
+    const hasOtherCalls = global.groupCalls.activeGroupCallIds.length > 1;
+    if (hasOtherCalls && !isMobile && navigator.userActivation?.isActive && openDetachedWindow()) return;
+
+    toggleGroupCallPanel({ groupCallId, force: false });
+    // eslint-disable-next-line react-hooks-static-deps/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (detachedWindow) detachedWindow.window.document.title = groupCallTitle;
   }, [detachedWindow, groupCallTitle]);
 
   // While the call is in its own window, the main window shows the call's bar at the top. Clicking that bar brings the
-  // call back, and so does closing the window.
+  // call back to the main page, and so does closing the window. Another call shown in the main page leaves it there.
   const popOutStateRef = useRef<'none' | 'opening' | 'out'>('none');
   useEffect(() => {
     const state = popOutStateRef.current;
     if (isPoppedOut) {
+      // The main page's window of the call is collapsed, if the main page shows the call
       if (state === 'none') {
-        popOutStateRef.current = 'opening';
-        toggleGroupCallPanel({ force: true });
-      } else if (state === 'opening' && isCallPanelVisible) {
+        popOutStateRef.current = isShownInPage ? 'opening' : 'out';
+        if (isShownInPage) toggleGroupCallPanel({ groupCallId, force: true });
+      } else if (state === 'opening' && !isShownInPage) {
         popOutStateRef.current = 'out';
-      } else if (state === 'out' && !isCallPanelVisible) {
+      } else if (state === 'out' && isShownInPage) {
         closeCallWindow();
       }
       return;
@@ -601,19 +637,20 @@ const GroupCall = ({
 
     if (state === 'none') return;
     popOutStateRef.current = 'none';
-    if (!isLeaving && isCallPanelVisible) toggleGroupCallPanel({ force: false });
-  }, [isPoppedOut, isCallPanelVisible, isLeaving, closeCallWindow]);
+    if (!isLeaving && !isShownInPage) toggleGroupCallPanel({ groupCallId, force: false });
+  }, [groupCallId, isPoppedOut, isShownInPage, isLeaving, closeCallWindow]);
 
   const handleCloseAnimationEnd = useLastCallback(() => {
     if (!isLeaving) return;
 
     leaveGroupCall({
+      groupCallId,
       shouldDiscard: shouldEndGroupCall,
     });
   });
 
   const handleToggleGroupCallPresentation = useLastCallback(() => {
-    toggleGroupCallPresentation();
+    toggleGroupCallPresentation({ groupCallId });
   });
 
   const canPinVideo = videoParticipants.length > 1 && !isMobile;
@@ -912,7 +949,7 @@ const GroupCall = ({
   // Something in the call window opened a profile or another chat in the main window. The call window makes way for it
   // and stays in reach as the bar at the top, where one click brings it back.
   const handleStepAside = useLastCallback(() => {
-    toggleGroupCallPanel({ force: true });
+    toggleGroupCallPanel({ groupCallId, force: true });
   });
 
   // While the call window is open nothing else can change the main window, so a change there came from in here:
@@ -1058,7 +1095,7 @@ const GroupCall = ({
 
   // The participant whose camera sends nothing is shown in the main window, which the call window makes way for
   const handleOpenStalledParticipant = useLastCallback((participantId: string) => {
-    toggleGroupCallPanel({ force: true });
+    toggleGroupCallPanel({ groupCallId, force: true });
     openChatWithInfo({ id: participantId });
   });
 
@@ -1229,6 +1266,7 @@ const GroupCall = ({
     return (
       <GroupCallChatConversation
         key={chatPeerId}
+        groupCallId={groupCallId}
         peerId={chatPeerId!}
         canPinCamera={pinnableCameraIds.has(chatPeerId!)}
         isCameraPinned={pinnedCameraIds.has(chatPeerId!)}
@@ -1242,6 +1280,7 @@ const GroupCall = ({
   function renderParticipantList(listPanelOffset: number) {
     return (
       <GroupCallParticipantList
+        groupCallId={groupCallId}
         panelOffset={listPanelOffset}
         isLandscape={isVideoLayout}
         pinnableCameraIds={pinnableCameraIds}
@@ -1842,7 +1881,7 @@ const GroupCall = ({
             iconName={!hasPresentation ? 'share-screen-stop' : 'share-screen'}
           />
 
-          <MicrophoneButton className={styles.actionButton} />
+          <MicrophoneButton groupCallId={groupCallId} className={styles.actionButton} />
 
           <Button
             round
@@ -1889,7 +1928,9 @@ const GroupCall = ({
           </Button>
         </div>
       </Modal>
-      {isConference && <ConferenceInviteModal isOpen={isInviteModalOpen} onClose={closeInviteModal} />}
+      {isConference && (
+        <ConferenceInviteModal groupCallId={groupCallId} isOpen={isInviteModalOpen} onClose={closeInviteModal} />
+      )}
     </>
   );
 
@@ -1916,7 +1957,7 @@ const GroupCall = ({
   return (
     <Modal
       isOpen={isOpen}
-      onClose={toggleGroupCallPanel}
+      onClose={handleToggleGroupCallPanel}
       onEsc={handleEsc}
       className={rootClassName}
       dialogRef={containerRef}
@@ -1953,16 +1994,17 @@ export default memo(withGlobal<OwnProps>(
 
     const chat = chatId ? selectChat(global, chatId) : undefined;
     const currentMessageList = selectCurrentMessageList(global);
+    const { shownGroupCallId, isCallPanelVisible } = selectTabState(global);
 
     return {
       connectionState,
       title: title || chat?.title,
       participantsCount,
       meParticipant: selectGroupCallParticipant(global, groupCallId, global.currentUserId!),
-      isCallPanelVisible: Boolean(selectTabState(global).isCallPanelVisible),
-      isAdmin: selectIsAdminInActiveGroupCall(global),
+      isShownInPage: shownGroupCallId === groupCallId && !isCallPanelVisible,
+      isAdmin: selectIsAdminInGroupCall(global, groupCallId),
       participants,
-      canInvite: selectCanInviteToActiveGroupCall(global),
+      canInvite: selectCanInviteToGroupCall(global, groupCallId),
       isViewerOpen: selectIsMediaViewerOpen(global) || selectIsStoryViewerOpen(global),
       mainViewKey: [
         currentMessageList?.chatId, currentMessageList?.threadId, currentMessageList?.type,

@@ -367,6 +367,7 @@ const GroupCallParticipantVideo = ({
       </div>
 
       <GroupCallParticipantMenu
+        groupCallId={groupCallId}
         participant={participant}
         isDropdownOpen={isContextMenuOpen}
         anchor={contextMenuAnchor}

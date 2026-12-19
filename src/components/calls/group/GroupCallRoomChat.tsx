@@ -40,6 +40,7 @@ type StateProps = {
 
 // The call's own chat, which every participant sees. Its messages are gone with the call.
 const GroupCallRoomChat = ({
+  groupCallId,
   messages,
   areMessagesEnabled,
   selfId,
@@ -111,7 +112,7 @@ const GroupCallRoomChat = ({
       return;
     }
 
-    sendGroupCallMessage({ text: trimmedText });
+    sendGroupCallMessage({ groupCallId, text: trimmedText });
     isAtBottomRef.current = true;
     setText('');
   });

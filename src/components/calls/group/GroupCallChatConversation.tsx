@@ -59,6 +59,8 @@ const DETECTED_ENTITY_TYPES = new Set<string>([
 ]);
 
 type OwnProps = {
+  // The call whose window has the chat, which keeps what is typed
+  groupCallId: string;
   peerId: string;
   canPinCamera?: boolean;
   isCameraPinned?: boolean;
@@ -88,6 +90,7 @@ type StateProps = {
 };
 
 const GroupCallChatConversation = ({
+  groupCallId,
   peerId,
   canPinCamera,
   isCameraPinned,
@@ -115,7 +118,7 @@ const GroupCallChatConversation = ({
   const lang = useLang();
   const inputRef = useRef<HTMLTextAreaElement>();
   // What was typed here stays for the call, see `callChatDrafts`
-  const [text, setText] = useState(() => getCallChatDraft(peerId));
+  const [text, setText] = useState(() => getCallChatDraft(groupCallId, peerId));
   const [isEmojiPickerOpen, openEmojiPicker, closeEmojiPicker] = useFlag();
 
   // The message menu drafts replies and starts edits in this chat, not in the one open in the main window
@@ -188,7 +191,7 @@ const GroupCallChatConversation = ({
   // What is typed is kept as the draft, except during an edit, which shows the message's text instead
   const updateText = useLastCallback((newText: string) => {
     setText(newText);
-    if (!editingMessage) setCallChatDraft(peerId, newText);
+    if (!editingMessage) setCallChatDraft(groupCallId, peerId, newText);
   });
 
   const handleChange = useLastCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -198,7 +201,7 @@ const GroupCallChatConversation = ({
   // The draft that was put aside for the edit comes back
   const cancelEdit = useLastCallback(() => {
     setEditingId({ messageId: undefined, messageList });
-    setText(getCallChatDraft(peerId));
+    setText(getCallChatDraft(groupCallId, peerId));
   });
 
   const cancelReply = useLastCallback(() => {

@@ -733,6 +733,7 @@ export type ApiUpdateGroupCallChatId = {
 
 export type ApiUpdateGroupCallLeavePresentation = {
   '@type': 'updateGroupCallLeavePresentation';
+  groupCallId: string;
 };
 
 export type ApiUpdateGroupCallParticipants = {
@@ -778,14 +779,18 @@ export type ApiUpdatePendingJoinRequests = {
   requestsPending: number;
 };
 
+// The transport of a join's connection. The server does not tell its call: the method that joined tags it.
 export type ApiUpdateGroupCallConnection = {
   '@type': 'updateGroupCallConnection';
+  // Unset when it did not come in the answer to a join
+  groupCallId?: string;
   data: GroupCallConnectionData;
   presentation: boolean;
 };
 
 export type ApiUpdateGroupCallStreams = {
   '@type': 'updateGroupCallStreams';
+  groupCallId: string;
   userId: string;
   hasAudioStream: boolean;
   hasVideoStream: boolean;
@@ -794,6 +799,7 @@ export type ApiUpdateGroupCallStreams = {
 
 export type ApiUpdateGroupCallConnectionState = {
   '@type': 'updateGroupCallConnectionState';
+  groupCallId: string;
   connectionState: GroupCallConnectionState;
   isSpeakerDisabled?: boolean;
 };
@@ -801,6 +807,7 @@ export type ApiUpdateGroupCallConnectionState = {
 // Participants whose camera brings data, and those whose requested camera brings none
 export type ApiUpdateGroupCallVideoActivity = {
   '@type': 'updateGroupCallVideoActivity';
+  groupCallId: string;
   activeUserIds: string[];
   stalledUserIds: string[];
 };

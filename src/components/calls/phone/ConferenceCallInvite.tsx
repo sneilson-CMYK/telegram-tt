@@ -6,6 +6,7 @@ import { getActions, withGlobal } from '../../../global';
 import type { ApiUser } from '../../../api/types';
 
 import { selectChatMessage, selectTabState, selectUser } from '../../../global/selectors';
+import { selectHasActiveGroupCall } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
 
 import useAppLayout from '../../../hooks/useAppLayout';
@@ -99,7 +100,7 @@ export default memo(withGlobal(
       callId: invite?.callId,
       inviter: invite && selectUser(global, invite.chatId),
       isVideo: action?.type === 'conferenceCall' ? action.isVideo : undefined,
-      isInCall: Boolean(phoneCall || global.groupCalls.activeGroupCallId),
+      isInCall: Boolean(phoneCall) || selectHasActiveGroupCall(global),
     };
   },
 )(ConferenceCallInvite));

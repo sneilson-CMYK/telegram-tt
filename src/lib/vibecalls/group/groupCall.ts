@@ -84,6 +84,7 @@ type GroupCallState = {
     getCurrentAmplitude?: () => number;
     dispose?: NoneToVoidFunction;
   }>;
+  // Gets the updates of the call, each with the call's current ID
   onUpdate?: (...args: any[]) => void;
   myId?: string;
   black?: MediaStream;
@@ -401,6 +402,7 @@ export function toggleSpeaker(callId: string) {
   state.isSpeakerDisabled = !state.isSpeakerDisabled;
   state.onUpdate?.({
     '@type': 'updateGroupCallConnectionState',
+    groupCallId: state.callId,
     connectionState: 'connected',
     isSpeakerDisabled: state.isSpeakerDisabled,
   });
@@ -418,6 +420,7 @@ function leavePresentation(state: GroupCallState, isFromToggle?: boolean) {
   if (!isFromToggle) {
     state.onUpdate?.({
       '@type': 'updateGroupCallLeavePresentation',
+      groupCallId: state.callId,
     });
   }
 }
@@ -607,6 +610,7 @@ export function isStreamEnabled(callId: string, streamType: StreamType, userId?:
 function updateGroupCallStreams(state: GroupCallState, userId: string) {
   state.onUpdate?.({
     '@type': 'updateGroupCallStreams',
+    groupCallId: state.callId,
     userId,
     hasAudioStream: isStreamEnabled(state.callId, 'audio', userId),
     hasVideoStream: isStreamEnabled(state.callId, 'video', userId),
@@ -827,6 +831,7 @@ function updateConnectionState(state: GroupCallState, connectionState: GroupCall
   });
   state.onUpdate?.({
     '@type': 'updateGroupCallConnectionState',
+    groupCallId: state.callId,
     connectionState,
   });
 }
@@ -1109,6 +1114,7 @@ async function checkVideoActivity(state: GroupCallState) {
     state.lastVideoActivityReportTime = now;
     state.onUpdate?.({
       '@type': 'updateGroupCallVideoActivity',
+      groupCallId: state.callId,
       activeUserIds,
       stalledUserIds,
     });
