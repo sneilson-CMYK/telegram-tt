@@ -1,0 +1,14 @@
+diff --git a/tdutils/generate/CMakeLists.txt b/tdutils/generate/CMakeLists.txt
+--- a/tdutils/generate/CMakeLists.txt
++++ b/tdutils/generate/CMakeLists.txt
+@@ -25,7 +25,9 @@ add_custom_target(tdmime_auto DEPENDS ${TDMIME_SOURCE})
+ if (NOT CMAKE_CROSSCOMPILING)
+   find_program(GPERF_EXECUTABLE gperf)
+   if (NOT GPERF_EXECUTABLE)
+-    message(FATAL_ERROR "Could NOT find gperf. Add path to gperf executable to PATH environment variable or specify it manually using GPERF_EXECUTABLE option, i.e. 'cmake -DGPERF_EXECUTABLE:FILEPATH=\"<path to gperf executable>\"'.")
++    # tde2e-wasm-trial patch: gperf is only needed for the MIME type tables, which tde2e does not use.
++    message(WARNING "Could NOT find gperf: MIME type sources will not be generated (tdmime_auto cannot be built).")
++    return()
+   endif()
+ 
+   set(GPERF_FILES

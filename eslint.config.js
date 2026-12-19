@@ -28,6 +28,7 @@ export default defineConfig(
     '.cache/',
     'src/lib/video-preview/polyfill',
     'src/lib/widget-sandbox/**',
+    'src/lib/tde2e/prebuilt/',
     'src/lib/gramjs/tl/',
     'src/lib/lovely-chart/**',
     'src/lib/music-metadata-browser',
