@@ -3,6 +3,7 @@ import {
 } from '../../lib/teact/teact';
 import { getActions } from '../../global';
 
+import { ARE_CALLS_SUPPORTED } from '../../util/browser/windowEnvironment';
 import buildClassName from '../../util/buildClassName';
 
 import useLang from '../../hooks/useLang';
@@ -30,7 +31,7 @@ const NewChatButton = ({
   isAccountFrozen,
 }: OwnProps) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const { openFrozenAccountModal } = getActions();
+  const { openFrozenAccountModal, requestMasterAndCallAction } = getActions();
 
   const shouldRender = isShown || isMenuOpen;
 
@@ -60,13 +61,21 @@ const NewChatButton = ({
     setIsMenuOpen(false);
   }, []);
 
+  // An encrypted group call that starts with nobody invited: people come by its link or are added in the call
+  const handleNewGroupCall = useCallback(() => {
+    requestMasterAndCallAction({ action: 'startConferenceCall', payload: undefined });
+  }, []);
+
   const menuItems = useMemo(() => (
     <>
       <MenuItem icon="channel" onClick={onNewChannel}>{lang('NewChannel')}</MenuItem>
       <MenuItem icon="group" onClick={onNewGroup}>{lang('NewGroup')}</MenuItem>
       <MenuItem icon="user" onClick={onNewPrivateChat}>{lang('NewMessageTitle')}</MenuItem>
+      {ARE_CALLS_SUPPORTED && (
+        <MenuItem icon="phone" onClick={handleNewGroupCall}>{lang('ConferenceCallNew')}</MenuItem>
+      )}
     </>
-  ), [lang, onNewChannel, onNewGroup, onNewPrivateChat]);
+  ), [lang, onNewChannel, onNewGroup, onNewPrivateChat, handleNewGroupCall]);
 
   return (
     <div className={fabClassName} dir={lang.isRtl ? 'rtl' : undefined}>

@@ -4719,6 +4719,7 @@
 "ConferenceCallInviteStatus" = "is inviting you to a group call";
 "ConferenceCallInviteVideoStatus" = "is inviting you to a group video call";
 "ConferenceCallStart" = "Start group call";
+"ConferenceCallNew" = "New Group Call";
 "ConferenceCallCreateFailed" = "Failed to start the group call";
 "ConferenceCallInviteButton" = "Invite";
 "ConferenceCallInviteLimit" = "A group call can't have more participants";

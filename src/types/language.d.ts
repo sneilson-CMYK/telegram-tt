@@ -3564,6 +3564,7 @@ export interface LangPair {
   'ConferenceCallInviteStatus': undefined;
   'ConferenceCallInviteVideoStatus': undefined;
   'ConferenceCallStart': undefined;
+  'ConferenceCallNew': undefined;
   'ConferenceCallCreateFailed': undefined;
   'ConferenceCallInviteButton': undefined;
   'ConferenceCallInviteLimit': undefined;
