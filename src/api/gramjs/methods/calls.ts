@@ -495,15 +495,18 @@ export async function fetchDhConfig(): Promise<DhConfig | undefined> {
   };
 }
 
+// With `conferenceSlug`, the call ends as turned into that conference call, which the other side's app follows it into
 export function discardCall({
-  call, isBusy, isPageUnload,
+  call, isBusy, isPageUnload, conferenceSlug, duration,
 }: {
-  call: ApiPhoneCall; isBusy?: boolean; isPageUnload?: boolean;
+  call: ApiPhoneCall; isBusy?: boolean; isPageUnload?: boolean; conferenceSlug?: string;
+  // In seconds
+  duration?: number;
 }) {
   const request = new GramJs.phone.DiscardCall({
     peer: buildInputPhoneCall(call),
-    reason: isBusy ? new GramJs.PhoneCallDiscardReasonBusy() : new GramJs.PhoneCallDiscardReasonHangup(),
-    duration: DEFAULT_PRIMITIVES.INT,
+    reason: buildPhoneCallDiscardReason(isBusy, conferenceSlug),
+    duration: duration ?? DEFAULT_PRIMITIVES.INT,
     connectionId: DEFAULT_PRIMITIVES.BIGINT,
   });
 
@@ -515,6 +518,12 @@ export function discardCall({
   invokeRequest(request, {
     shouldReturnTrue: true,
   });
+}
+
+function buildPhoneCallDiscardReason(isBusy?: boolean, conferenceSlug?: string) {
+  if (conferenceSlug) return new GramJs.PhoneCallDiscardReasonMigrateConferenceCall({ slug: conferenceSlug });
+
+  return isBusy ? new GramJs.PhoneCallDiscardReasonBusy() : new GramJs.PhoneCallDiscardReasonHangup();
 }
 
 export async function requestCall({

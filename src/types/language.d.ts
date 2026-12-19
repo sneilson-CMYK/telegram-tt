@@ -225,6 +225,7 @@ export interface LangPair {
   'CallAccept': undefined;
   'CallDecline': undefined;
   'CallEndCall': undefined;
+  'CallAddPeople': undefined;
   'CallRateLabel': undefined;
   'CallRateComment': undefined;
   'Send': undefined;

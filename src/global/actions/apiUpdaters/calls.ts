@@ -9,7 +9,8 @@ import { onTickEnd } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import {
-  DEFAULT_CALL_RING_TIMEOUT_MS, getConferenceCallMessageState, getConferenceInviteDecision,
+  checkShouldFollowConferenceMigration, DEFAULT_CALL_RING_TIMEOUT_MS, getConferenceCallMessageState,
+  getConferenceInviteDecision,
 } from '../../helpers/calls';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import { updateChat, updateChatFullInfo } from '../../reducers';
@@ -177,10 +178,9 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
           actions.playGroupCallSound({ sound: 'end' });
           if ('hangUp' in actions) actions.hangUp({ tabId: getCurrentTabId() });
 
-          // The other side turned the call into a conference call, which is joined in its place. A call that was not
-          // going on yet is not, so that a ringing call cannot pull the user into a conference.
-          if (call.conferenceSlug && phoneCall.state === 'active') {
-            actions.joinConferenceCallByLink({ slug: call.conferenceSlug, tabId: getCurrentTabId() });
+          // The other side turned the call into a conference call, which is joined in its place
+          if (checkShouldFollowConferenceMigration(phoneCall, call)) {
+            actions.joinConferenceCallByLink({ slug: call.conferenceSlug!, tabId: getCurrentTabId() });
           }
 
           return {

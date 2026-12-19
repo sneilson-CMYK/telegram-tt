@@ -261,6 +261,7 @@
 "CallAccept" = "Accept";
 "CallDecline" = "Decline";
 "CallEndCall" = "End Call";
+"CallAddPeople" = "Add People";
 "CallRateLabel" = "Please rate the quality of your call";
 "CallRateComment" = "Comment (optional)";
 "Send" = "Send";

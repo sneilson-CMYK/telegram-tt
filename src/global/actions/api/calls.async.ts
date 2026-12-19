@@ -25,6 +25,7 @@ import { EMOJI_DATA, EMOJI_OFFSETS } from '../../../util/phoneCallEmojiConstants
 import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
+import { getConferenceCallLinkSlug } from '../../helpers/calls';
 import {
   buildConferenceCallMessageKey,
   decodeConferenceCallMessage,
@@ -383,9 +384,10 @@ addActionHandler('connectToActiveGroupCall', async (global, actions, payload): P
 });
 
 // Creates a conference call that is joined at once, through the same chain as a join. The call becomes the active one
-// as it is created, since the server gives its id only then.
+// as it is created, since the server gives its id only then. Then, as tdesktop goes on
+// (`Instance::startedConferenceReady`), the users are invited and a call of two that it takes the place of ends.
 addActionHandler('createConferenceCall', async (global, actions, payload): Promise<void> => {
-  const { tabId = getCurrentTabId() } = payload || {};
+  const { inviteUserIds, upgradedPhoneCallId, tabId = getCurrentTabId() } = payload || {};
   const audioElement = getGroupCallAudioElement();
   const audioContext = getGroupCallAudioContext();
   const { currentUserId } = global;
@@ -411,15 +413,29 @@ addActionHandler('createConferenceCall', async (global, actions, payload): Promi
   }
 
   actions.loadMoreGroupCallParticipants();
+
+  const groupCall = selectActiveGroupCall(global);
+  // Left meanwhile
+  if (!groupCall) return;
+
+  if (inviteUserIds?.length) void inviteUsersToConferenceCall(actions, groupCall, inviteUserIds, tabId);
+  if (upgradedPhoneCallId) handOverPhoneCall(upgradedPhoneCallId, groupCall);
 });
 
-// Invites the users to the joined conference call, where the message that invites each of them rings for them, and
-// tells how it went
 addActionHandler('inviteToConferenceCall', async (global, actions, payload): Promise<void> => {
   const { userIds, tabId = getCurrentTabId() } = payload;
   const groupCall = selectActiveGroupCall(global);
   if (!groupCall?.isConference) return;
 
+  await inviteUsersToConferenceCall(actions, groupCall, userIds, tabId);
+});
+
+// Invites the users to the joined conference call, where the message that invites each of them rings for them, and
+// tells how it went. The requests are sent before anything is awaited.
+async function inviteUsersToConferenceCall(
+  actions: RequiredGlobalActions, groupCall: ApiGroupCall, userIds: string[], tabId: number,
+) {
+  const global = getGlobal();
   const users = userIds.map((id) => selectUser(global, id)).filter(Boolean);
   const errors = await Promise.all(users.map(async (user) => {
     try {
@@ -445,7 +461,33 @@ addActionHandler('inviteToConferenceCall', async (global, actions, payload): Pro
       tabId,
     });
   });
-});
+}
+
+// The call of two ends with the slug of the conference call that takes its place, and the other side's app follows it
+// there (tdesktop `Call::hangup` with `migrateSlug`, from `Instance::destroyCurrentCall`). One's own media of it stops
+// as on hanging up, but no end of a call is shown: the conference call is the call on screen. The call is forgotten
+// before it is ended, so the server's update about its end comes while one is in a group call only, and is ignored.
+function handOverPhoneCall(phoneCallId: string, groupCall: ApiGroupCall) {
+  let global = getGlobal();
+  const { phoneCall } = global;
+  // Ended meanwhile: the conference call goes on, as in tdesktop
+  if (phoneCall?.id !== phoneCallId || phoneCall.state !== 'active') return;
+
+  global = {
+    ...global,
+    phoneCall: undefined,
+  };
+  setGlobal(global);
+
+  callApi('destroyPhoneCallState');
+  stopPhoneCall();
+  callApi('discardCall', {
+    call: phoneCall,
+    // Without a slug the call ends as hung up, as tdesktop ends it
+    conferenceSlug: groupCall.inviteLink ? getConferenceCallLinkSlug(groupCall.inviteLink) : undefined,
+    duration: phoneCall.startDate ? getServerTime() - phoneCall.startDate : undefined,
+  });
+}
 
 // Joins a conference call with a new key, or creates one without `groupCall`, and keeps its chain in step until the
 // call is left. A join that fails is told about and left.

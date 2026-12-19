@@ -10,6 +10,7 @@ import type { ApiPhoneCall, ApiUser } from '../../../api/types';
 import {
   getStreams, IS_SCREENSHARE_SUPPORTED, switchCameraInputP2p, toggleStreamP2p,
 } from '../../../lib/vibecalls';
+import { checkCanUpgradePhoneCall } from '../../../global/helpers/calls';
 import { selectTabState } from '../../../global/selectors';
 import { selectPhoneCallUser } from '../../../global/selectors/calls';
 import {
@@ -33,6 +34,7 @@ import AnimatedIcon from '../../common/AnimatedIcon';
 import Avatar from '../../common/Avatar';
 import Button from '../../ui/Button';
 import Modal from '../../ui/Modal';
+import ConferenceInviteModal from '../group/ConferenceInviteModal';
 import PhoneCallButton from './PhoneCallButton';
 
 import styles from './PhoneCall.module.scss';
@@ -117,6 +119,14 @@ const PhoneCall = ({
   const isOutgoingRequested = (phoneCall?.state === 'requested' || phoneCall?.state === 'waiting') && isOutgoing;
   const isActive = phoneCall?.state === 'active';
   const isConnected = phoneCall?.isConnected;
+  // People are added by turning the call into a conference call, which the other side's app follows
+  const canAddPeople = Boolean(isActive && user && phoneCall?.isConferenceSupported);
+
+  const [isInviteModalOpen, openInviteModal, closeInviteModal] = useFlag();
+
+  useEffect(() => {
+    if (!canAddPeople) closeInviteModal();
+  }, [canAddPeople, closeInviteModal]);
 
   const [isHangingUp, startHangingUp, stopHangingUp] = useFlag();
   const handleHangUp = useCallback(() => {
@@ -356,6 +366,14 @@ const PhoneCall = ({
             label={lang('CallScreencast')}
           />
         )}
+        {canAddPeople && (
+          <PhoneCallButton
+            onClick={openInviteModal}
+            icon="add-user"
+            isDisabled={!checkCanUpgradePhoneCall(phoneCall)}
+            label={lang('CallAddPeople')}
+          />
+        )}
         {isIncomingRequested && (
           <PhoneCallButton
             onClick={requestMasterAndAcceptCall}
@@ -374,6 +392,9 @@ const PhoneCall = ({
           className={styles.leave}
         />
       </div>
+      {canAddPeople && (
+        <ConferenceInviteModal isOpen={isInviteModalOpen} phoneCallUserId={user!.id} onClose={closeInviteModal} />
+      )}
     </Modal>
   );
 };

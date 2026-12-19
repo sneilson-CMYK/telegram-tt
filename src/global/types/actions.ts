@@ -3024,8 +3024,17 @@ export interface ActionPayloads {
     callId: string;
   } & WithTabId;
   declineConferenceCallInvite: undefined;
-  startConferenceCall: WithTabId | undefined;
-  createConferenceCall: WithTabId | undefined;
+  startConferenceCall: ({
+    // Users who are invited once the call is created
+    inviteUserIds?: string[];
+    // The call of two that is going on becomes the conference call
+    isPhoneCallUpgrade?: boolean;
+  } & WithTabId) | undefined;
+  createConferenceCall: ({
+    inviteUserIds?: string[];
+    // The call of two that the conference call takes the place of once it is created
+    upgradedPhoneCallId?: string;
+  } & WithTabId) | undefined;
   inviteToConferenceCall: {
     userIds: string[];
   } & WithTabId;

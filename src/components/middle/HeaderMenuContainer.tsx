@@ -438,7 +438,7 @@ const HeaderMenuContainer = ({
     if (isAccountFrozen) {
       openFrozenAccountModal();
     } else {
-      requestMasterAndCallAction({ action: 'startConferenceCall', payload: undefined });
+      requestMasterAndCallAction({ action: 'startConferenceCall', payload: { inviteUserIds: [chatId] } });
     }
     closeMenu();
   });

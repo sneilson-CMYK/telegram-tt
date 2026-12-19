@@ -85,6 +85,8 @@ export interface ApiPhoneCall {
   reason?: 'missed' | 'disconnect' | 'hangup' | 'busy' | 'migrateConferenceCall';
   // The slug of the conference call that the other side turned the call into
   conferenceSlug?: string;
+  // The other side's app can follow the call into a conference call
+  isConferenceSupported?: boolean;
   duration?: number;
   customParameters?: ApiPhoneCallCustomParameters;
   // Set when this session requested or accepted the call and therefore drives its key exchange

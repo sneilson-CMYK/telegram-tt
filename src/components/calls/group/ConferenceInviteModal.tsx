@@ -20,6 +20,8 @@ import ListItem from '../../ui/ListItem';
 
 type OwnProps = {
   isOpen?: boolean;
+  // The other user of the call of two that becomes a conference call with the users who are invited
+  phoneCallUserId?: string;
   onClose: NoneToVoidFunction;
 };
 
@@ -37,10 +39,14 @@ type StateProps = {
 // The limit of a conference call when the app config does not tell it, as tdesktop takes it
 // (`AppConfig::confcallSizeLimit`)
 const DEFAULT_SIZE_LIMIT = 100;
+// Oneself and the other user
+const PHONE_CALL_PARTICIPANTS_COUNT = 2;
 
-// Users to invite to the joined conference call are picked among the contacts and chats, below the call's link
+// Users to invite to the joined conference call are picked among the contacts and chats, below the call's link. With
+// `phoneCallUserId`, they turn the call of two into a conference call instead.
 const ConferenceInviteModal = ({
   isOpen,
+  phoneCallUserId,
   currentUserId,
   contactIds,
   activeListIds,
@@ -51,7 +57,9 @@ const ConferenceInviteModal = ({
   sizeLimit,
   onClose,
 }: OwnProps & StateProps) => {
-  const { inviteToConferenceCall, createGroupCallInviteLink, showNotification } = getActions();
+  const {
+    inviteToConferenceCall, startConferenceCall, createGroupCallInviteLink, showNotification,
+  } = getActions();
 
   const lang = useLang();
 
@@ -70,12 +78,14 @@ const ConferenceInviteModal = ({
       const user = usersById[id];
 
       return user && !user.isSupport && !isUserBot(user) && !isDeletedUser(user)
-        && id !== currentUserId && id !== SERVICE_NOTIFICATIONS_USER_ID && !participants?.[id];
+        && id !== currentUserId && id !== SERVICE_NOTIFICATIONS_USER_ID && id !== phoneCallUserId
+        && !participants?.[id];
     }));
-  }, [contactIds, activeListIds, archivedListIds, searchQuery, currentUserId, participants]);
+  }, [contactIds, activeListIds, archivedListIds, searchQuery, currentUserId, phoneCallUserId, participants]);
 
   const handleSelectedIdsChange = useLastCallback((newSelectedIds: string[]) => {
-    if (newSelectedIds.length > selectedIds.length && participantsCount + newSelectedIds.length > sizeLimit) {
+    const callParticipantsCount = phoneCallUserId ? PHONE_CALL_PARTICIPANTS_COUNT : participantsCount;
+    if (newSelectedIds.length > selectedIds.length && callParticipantsCount + newSelectedIds.length > sizeLimit) {
       showNotification({ message: { key: 'ConferenceCallInviteLimit' } });
       return;
     }
@@ -92,7 +102,11 @@ const ConferenceInviteModal = ({
   const handleInvite = useLastCallback(() => {
     if (!selectedIds.length) return;
 
-    inviteToConferenceCall({ userIds: selectedIds });
+    if (phoneCallUserId) {
+      startConferenceCall({ inviteUserIds: selectedIds, isPhoneCallUpgrade: true });
+    } else {
+      inviteToConferenceCall({ userIds: selectedIds });
+    }
     handleClose();
   });
 

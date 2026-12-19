@@ -15,6 +15,7 @@ import safePlay from '../../../util/safePlay';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { getMainUsername } from '../../helpers';
+import { checkCanUpgradePhoneCall } from '../../helpers/calls';
 import {
   addActionHandler, getGlobal,
   setGlobal,
@@ -336,17 +337,21 @@ addActionHandler('declineConferenceCallInvite', (global): ActionReturnType => {
   return stopConferenceInviteRinging(global);
 });
 
-// Starts a new conference call, which is joined as it is created
+// Starts a new conference call, which is joined as it is created. A call of two that becomes it goes on until then, so
+// that it is not lost if the conference call cannot be created.
 addActionHandler('startConferenceCall', async (global, actions, payload): Promise<void> => {
-  const { tabId = getCurrentTabId() } = payload || {};
+  const { inviteUserIds, isPhoneCallUpgrade, tabId = getCurrentTabId() } = payload || {};
 
   if (!ARE_CALLS_SUPPORTED) {
     actions.showNotification({ message: { key: 'GroupCallsUnsupported' }, tabId });
     return;
   }
 
+  if (isPhoneCallUpgrade && !checkCanUpgradePhoneCall(global.phoneCall)) return;
+  const upgradedPhoneCallId = isPhoneCallUpgrade ? global.phoneCall!.id : undefined;
+
   // The call that is going on is shown instead
-  if (global.phoneCall || global.groupCalls.activeGroupCallId) {
+  if ((global.phoneCall && !upgradedPhoneCallId) || global.groupCalls.activeGroupCallId) {
     actions.toggleGroupCallPanel({ force: false, tabId });
     return;
   }
@@ -366,11 +371,14 @@ addActionHandler('startConferenceCall', async (global, actions, payload): Promis
     return;
   }
 
-  global = getGlobal();
-  void checkNavigatorUserMediaPermissions(global, actions, true, tabId);
+  // A call of two has the microphone already, and the camera is not asked for in the middle of it
+  if (!upgradedPhoneCallId) {
+    global = getGlobal();
+    void checkNavigatorUserMediaPermissions(global, actions, true, tabId);
+  }
 
   await loadBundle(Bundles.Calls);
-  actions.createConferenceCall({ tabId });
+  actions.createConferenceCall({ inviteUserIds, upgradedPhoneCallId, tabId });
 });
 
 addActionHandler('requestMasterAndJoinGroupCall', (global, actions, payload): ActionReturnType => {

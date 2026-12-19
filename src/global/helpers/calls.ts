@@ -1,4 +1,4 @@
-import type { ApiMessage } from '../../api/types';
+import type { ApiMessage, ApiPhoneCall } from '../../api/types';
 import type { ApiMessageAction, ApiMessageActionConferenceCall } from '../../api/types/messageActions';
 
 // How a conference call went for the user it invited: still ringing, joined, missed or declined, or left after some
@@ -10,6 +10,10 @@ export type ConferenceInviteDecision = 'ring' | 'decline';
 
 // The time a call rings when the server config does not tell it, as TDLib takes it
 export const DEFAULT_CALL_RING_TIMEOUT_MS = 90000;
+
+// A conference call's link, `https://t.me/call/<slug>` or `tg://call?slug=<slug>`, with a slug of base64url characters
+const RE_CONFERENCE_CALL_LINK = /^(?:https?:\/\/)?(?:t\.me|telegram\.(?:me|dog))\/call\/([\w-]+)(?:[/?#]|$)/i;
+const RE_TG_CONFERENCE_CALL_LINK = /^tg:(?:\/\/)?call\?(?:[^#]*&)?slug=([\w-]+)(?:[&#]|$)/i;
 
 // Calls are shown as messages of their own rather than as service messages
 export function checkIsCallAction(action?: ApiMessageAction) {
@@ -54,4 +58,22 @@ export function getConferenceInviteDecision({
   if (isInCall || ringingCallId) return 'decline';
 
   return 'ring';
+}
+
+// A call of two can be turned into a conference call once it is connected, if the other side's app can follow it there
+// (tdesktop `Panel::addPeople`)
+export function checkCanUpgradePhoneCall(phoneCall?: ApiPhoneCall) {
+  return Boolean(phoneCall?.state === 'active' && phoneCall.isConnected && phoneCall.isConferenceSupported);
+}
+
+// The slug of a conference call's link, as TDLib takes it (`LinkManager::get_group_call_invite_link_slug`)
+export function getConferenceCallLinkSlug(link: string) {
+  return (link.match(RE_CONFERENCE_CALL_LINK) || link.match(RE_TG_CONFERENCE_CALL_LINK))?.[1];
+}
+
+// Whether the call of two that the other side ended with `call` is followed into the conference call it became. A call
+// that was not going on yet is not, so that a ringing call cannot pull the user into a conference (tdesktop
+// `Call::handleUpdate`). The call that one turns into a conference call oneself is forgotten before its end comes back.
+export function checkShouldFollowConferenceMigration(phoneCall: ApiPhoneCall | undefined, call: ApiPhoneCall) {
+  return Boolean(call.conferenceSlug && phoneCall?.id === call.id && phoneCall.state === 'active');
 }

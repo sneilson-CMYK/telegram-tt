@@ -201,7 +201,7 @@ export function buildPhoneCall(call: GramJs.TypePhoneCall): ApiPhoneCall {
 
   if (call instanceof GramJs.PhoneCall) {
     const {
-      p2pAllowed, gAOrB, keyFingerprint, connections, startDate, customParameters,
+      p2pAllowed, conferenceSupported, gAOrB, keyFingerprint, connections, startDate, customParameters,
     } = call;
 
     phoneCall = {
@@ -211,6 +211,7 @@ export function buildPhoneCall(call: GramJs.TypePhoneCall): ApiPhoneCall {
       keyFingerprint: keyFingerprint.toString(),
       startDate,
       isP2pAllowed: Boolean(p2pAllowed),
+      isConferenceSupported: conferenceSupported,
       connections: connections.map(buildApiCallConnection).filter(Boolean),
       customParameters: buildApiPhoneCallCustomParameters(customParameters),
     };
