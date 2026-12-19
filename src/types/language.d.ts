@@ -3401,6 +3401,8 @@ export interface LangPair {
   'GroupCallEmoji': undefined;
   'GroupCallPopOutCall': undefined;
   'GroupCallPopOutCallBack': undefined;
+  'GroupCallDetach': undefined;
+  'GroupCallDetachBlocked': undefined;
   'GroupCallPoppedOut': undefined;
   'GroupCallNoCameras': undefined;
   'GroupCallUnpinAll': undefined;

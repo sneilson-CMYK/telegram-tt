@@ -6,8 +6,8 @@ import {
 import type { CallWindowRect } from './helpers/callLayoutPrefs';
 
 import buildClassName from '../../../util/buildClassName';
-import { getPageBackgroundColor, mirrorDocument } from '../../../util/documentPictureInPicture';
 import { getCallLayoutPrefs, updateCallLayoutPrefs } from './helpers/callLayoutPrefs';
+import { openOwnWindow, type OwnWindow } from './helpers/ownWindow';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
@@ -53,16 +53,6 @@ type Bounds = {
   minY: number;
   maxRight: number;
   maxBottom: number;
-};
-
-// A window of the system, which can be put anywhere on the screen or on another screen
-type OwnWindow = {
-  window: Window;
-  // Where the content goes in it
-  container: HTMLDivElement;
-  // Settles once the window has the app's styles
-  ready: Promise<void>;
-  close: NoneToVoidFunction;
 };
 
 type OwnProps = {
@@ -272,7 +262,7 @@ const GroupCallFloatingWindow = ({
   useEffect(() => handleUnmount, [handleUnmount]);
 
   const tearOff = useLastCallback((left: number, top: number) => {
-    const newOwnWindow = openOwnWindow(title, left, top, rect!.width, rect!.height, () => {
+    const newOwnWindow = openOwnWindow(title, left, top, rect!.width, rect!.height, styles.ownWindow, () => {
       if (ownWindowRef.current === newOwnWindow) ownWindowRef.current = undefined;
       setOwnWindow((current) => (current === newOwnWindow ? undefined : current));
     });
@@ -450,48 +440,6 @@ const GroupCallFloatingWindow = ({
 function checkIsAtWindowEdge(e: PointerEvent, ownerWindow: Window) {
   return e.clientX <= 0 || e.clientY <= 0
     || e.clientX >= ownerWindow.innerWidth - 1 || e.clientY >= ownerWindow.innerHeight - 1;
-}
-
-// Opens a window of the system with the given outer place and inner size. A blocked window gives `undefined`.
-function openOwnWindow(
-  title: string, left: number, top: number, width: number, height: number, onClose: NoneToVoidFunction,
-): OwnWindow | undefined {
-  const features = [
-    'popup', `left=${Math.round(left)}`, `top=${Math.round(top)}`,
-    `width=${Math.round(width)}`, `height=${Math.round(height)}`,
-  ].join(',');
-  const newWindow = window.open('', '', features);
-  if (!newWindow) return undefined;
-
-  const newDocument = newWindow.document;
-  newDocument.title = title;
-  const container = newDocument.createElement('div');
-  container.className = styles.ownWindow;
-  newDocument.body.appendChild(container);
-  const { ready, cleanup } = mirrorDocument(newWindow, getPageBackgroundColor(), true);
-
-  let isClosed = false;
-  const release = () => {
-    if (isClosed) return;
-
-    isClosed = true;
-    cleanup();
-    newWindow.removeEventListener('pagehide', release);
-    window.removeEventListener('pagehide', close);
-    onClose();
-  };
-  // A reload or a closed app takes the content away, so the window goes with it
-  function close() {
-    release();
-    if (!newWindow!.closed) newWindow!.close();
-  }
-
-  newWindow.addEventListener('pagehide', release);
-  window.addEventListener('pagehide', close);
-
-  return {
-    window: newWindow, container, ready, close,
-  };
 }
 
 // The closest of the targets within `SNAP_DISTANCE`, or the value itself

@@ -47,6 +47,7 @@ import { setIsCallPoppedOut } from './helpers/callPopOut';
 import {
   canAutoRejoin, checkIsCallRejoining, clearCallRejoining, markCallRejoining,
 } from './helpers/callRejoin';
+import { openOwnWindow, type OwnWindow } from './helpers/ownWindow';
 
 import { useShallowSelector } from '../../../hooks/data/useSelector';
 import useInterval from '../../../hooks/schedulers/useInterval';
@@ -108,7 +109,7 @@ const CHAT_TOAST_DURATION = 6000;
 // How long a camera pinned by its owner's message stays after the conversation goes quiet and out of sight
 const CHAT_CAMERA_PIN_HOLD = 30000;
 // The call's own always-on-top window, until it is resized
-const POP_OUT_WINDOW_OPTIONS: DocumentPictureInPictureOptions = { width: 960, height: 600 };
+const POP_OUT_WINDOW_OPTIONS = { width: 960, height: 600 };
 const POP_OUT_SIZE_SAVE_THROTTLE = 500;
 // A connection that stays reconnecting this long is taken as lost, and the call is joined again
 const RECONNECT_TIMEOUT = 15000;
@@ -184,6 +185,7 @@ const GroupCall = ({
     leaveGroupCall,
     toggleGroupCallPanel,
     connectToActiveGroupCall,
+    showNotification,
     playGroupCallSound,
     createGroupCallInviteLink,
     openChatWithInfo,
@@ -210,23 +212,50 @@ const GroupCall = ({
   const {
     pictureInPictureWindow, requestPictureInPicture, closePictureInPicture,
   } = useDocumentPictureInPicture('groupCall', getCallLayoutPrefs().popOutSize || POP_OUT_WINDOW_OPTIONS);
-  const isPoppedOut = Boolean(pictureInPictureWindow);
+  // The call can also move to an ordinary window of the system, which goes anywhere on the screen or to another screen
+  // and is not kept on top: `detachedWindowRef` from the moment it opens, `detachedWindow` once it has the app's styles.
+  const detachedWindowRef = useRef<OwnWindow>();
+  const [detachedWindow, setDetachedWindow] = useState<OwnWindow>();
+  const callWindow = pictureInPictureWindow || detachedWindow?.window;
+  const isPoppedOut = Boolean(callWindow);
   const isOpen = (!isCallPanelVisible || isPoppedOut) && !isLeaving;
 
-  const savePopOutSize = useThrottledCallback((popOutWindow: Window) => {
+  // The ordinary window is also put back where it was
+  const saveCallWindowRect = useLastCallback((popOutWindow: Window, isOnTop: boolean) => {
     if (popOutWindow.closed || !popOutWindow.innerWidth || !popOutWindow.innerHeight) return;
-    updateCallLayoutPrefs({ popOutSize: { width: popOutWindow.innerWidth, height: popOutWindow.innerHeight } });
-  }, [], POP_OUT_SIZE_SAVE_THROTTLE);
+
+    const size = { width: popOutWindow.innerWidth, height: popOutWindow.innerHeight };
+    updateCallLayoutPrefs(isOnTop
+      ? { popOutSize: size }
+      : { detachedRect: { x: popOutWindow.screenX, y: popOutWindow.screenY, ...size } });
+  });
+  const saveCallWindowRectThrottled = useThrottledCallback(
+    saveCallWindowRect, [saveCallWindowRect], POP_OUT_SIZE_SAVE_THROTTLE,
+  );
 
   useEffect(() => {
-    if (!pictureInPictureWindow) return undefined;
+    if (!callWindow) return undefined;
 
-    const handleResize = () => savePopOutSize(pictureInPictureWindow);
-    pictureInPictureWindow.addEventListener('resize', handleResize);
+    const isOnTop = callWindow === pictureInPictureWindow;
+    const handleResize = () => saveCallWindowRectThrottled(callWindow, isOnTop);
+    // Where the window was moved to is known as it closes
+    const handlePageHide = () => saveCallWindowRect(callWindow, isOnTop);
+    callWindow.addEventListener('resize', handleResize);
+    callWindow.addEventListener('pagehide', handlePageHide);
     return () => {
-      pictureInPictureWindow.removeEventListener('resize', handleResize);
+      callWindow.removeEventListener('resize', handleResize);
+      callWindow.removeEventListener('pagehide', handlePageHide);
     };
-  }, [pictureInPictureWindow, savePopOutSize]);
+  }, [callWindow, pictureInPictureWindow, saveCallWindowRect, saveCallWindowRectThrottled]);
+
+  const closeCallWindow = useLastCallback(() => {
+    closePictureInPicture();
+    const ownWindow = detachedWindowRef.current;
+    if (!ownWindow) return;
+
+    saveCallWindowRect(ownWindow.window, false);
+    ownWindow.close();
+  });
 
   // The main window's call bar shows the call's controls while the call is in its own window
   useEffect(() => {
@@ -234,6 +263,7 @@ const GroupCall = ({
   }, [isPoppedOut]);
   useEffect(() => () => {
     setIsCallPoppedOut(false);
+    detachedWindowRef.current?.close();
   }, []);
 
   const { observe } = useIntersectionObserver({
@@ -495,7 +525,7 @@ const GroupCall = ({
 
     // The window of its own has no closing animation to wait for
     if (isPoppedOut) {
-      closePictureInPicture();
+      closeCallWindow();
       leaveGroupCall({ shouldDiscard });
     }
   });
@@ -511,15 +541,46 @@ const GroupCall = ({
   });
 
   const handleTogglePopOut = useLastCallback(() => {
-    if (isPoppedOut) {
+    if (pictureInPictureWindow) {
       closePictureInPicture();
       return;
     }
 
     // The window must be asked for right away, within the click
     requestPictureInPicture();
+    closeCallWindow();
     if (!isFullscreen) openFullscreen();
   });
+
+  const handleToggleDetach = useLastCallback(() => {
+    if (detachedWindowRef.current) {
+      closeCallWindow();
+      return;
+    }
+
+    const { detachedRect } = getCallLayoutPrefs();
+    const { width, height } = detachedRect || POP_OUT_WINDOW_OPTIONS;
+    // The window must be asked for right away, within the click
+    const newWindow = openOwnWindow(groupCallTitle, detachedRect?.x, detachedRect?.y, width, height, undefined, () => {
+      if (detachedWindowRef.current === newWindow) detachedWindowRef.current = undefined;
+      setDetachedWindow((current) => (current === newWindow ? undefined : current));
+    });
+    if (!newWindow) {
+      showNotification({ message: { key: 'GroupCallDetachBlocked' } });
+      return;
+    }
+
+    closePictureInPicture();
+    detachedWindowRef.current = newWindow;
+    newWindow.ready.then(() => {
+      if (detachedWindowRef.current === newWindow) setDetachedWindow(newWindow);
+    }, newWindow.close);
+    if (!isFullscreen) openFullscreen();
+  });
+
+  useEffect(() => {
+    if (detachedWindow) detachedWindow.window.document.title = groupCallTitle;
+  }, [detachedWindow, groupCallTitle]);
 
   // While the call is in its own window, the main window shows the call's bar at the top. Clicking that bar brings the
   // call back, and so does closing the window.
@@ -533,7 +594,7 @@ const GroupCall = ({
       } else if (state === 'opening' && isCallPanelVisible) {
         popOutStateRef.current = 'out';
       } else if (state === 'out' && !isCallPanelVisible) {
-        closePictureInPicture();
+        closeCallWindow();
       }
       return;
     }
@@ -541,7 +602,7 @@ const GroupCall = ({
     if (state === 'none') return;
     popOutStateRef.current = 'none';
     if (!isLeaving && isCallPanelVisible) toggleGroupCallPanel({ force: false });
-  }, [isPoppedOut, isCallPanelVisible, isLeaving, closePictureInPicture]);
+  }, [isPoppedOut, isCallPanelVisible, isLeaving, closeCallWindow]);
 
   const handleCloseAnimationEnd = useLastCallback(() => {
     if (!isLeaving) return;
@@ -781,7 +842,7 @@ const GroupCall = ({
     !isOpen || !isVideoLayout || !isGalleryShown || Boolean(magnifiedVideo),
     autoScrollMode,
     // The gallery is a new element in the call's own window, and moves into a window of its own when dragged out
-    galleryWindow || pictureInPictureWindow,
+    galleryWindow || callWindow,
   );
 
   // Mouse, pen or touch. The moves are followed in the document the call window is in, which may be a pop-out window.
@@ -1488,13 +1549,24 @@ const GroupCall = ({
               >
                 {lang(isSpeakerView ? 'GroupCallViewSpeaker' : 'GroupCallViewGallery')}
               </Button>
+              {!isMobile && (
+                <Button
+                  round
+                  size="tiny"
+                  color="translucent"
+                  className={buildClassName(styles.headerButton, detachedWindow && 'active')}
+                  ariaLabel={lang(detachedWindow ? 'GroupCallPopOutCallBack' : 'GroupCallDetach')}
+                  iconName="open-in-new-tab"
+                  onClick={handleToggleDetach}
+                />
+              )}
               {IS_DOCUMENT_PICTURE_IN_PICTURE_SUPPORTED && (
                 <Button
                   round
                   size="tiny"
                   color="translucent"
-                  className={buildClassName(styles.headerButton, isPoppedOut && 'active')}
-                  ariaLabel={lang(isPoppedOut ? 'GroupCallPopOutCallBack' : 'GroupCallPopOutCall')}
+                  className={buildClassName(styles.headerButton, pictureInPictureWindow && 'active')}
+                  ariaLabel={lang(pictureInPictureWindow ? 'GroupCallPopOutCallBack' : 'GroupCallPopOutCall')}
                   iconName="pip"
                   onClick={handleTogglePopOut}
                 />
@@ -1818,10 +1890,10 @@ const GroupCall = ({
     </>
   );
 
-  if (pictureInPictureWindow) {
+  if (callWindow) {
     // The markup of an open Modal, so that the call looks the same in its own window
     return (
-      <Portal pictureInPictureWindow={pictureInPictureWindow}>
+      <Portal pictureInPictureWindow={callWindow}>
         <div
           className={buildClassName('Modal', 'opacity-transition', 'fast', 'shown', 'open', rootClassName)}
           data-call-window

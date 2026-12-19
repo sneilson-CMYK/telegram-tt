@@ -25,6 +25,8 @@ export type CallLayoutPrefs = {
   isExpanded?: boolean;
   // The size of the call's own always-on-top window when it was last closed
   popOutSize?: { width: number; height: number };
+  // Where on the screen the call's ordinary window of its own was when it was last closed, and its size
+  detachedRect?: CallWindowRect;
   isSpeakerView?: boolean;
   // The height of the gallery below the pinned videos, once the divider was moved
   galleryHeight?: number;
