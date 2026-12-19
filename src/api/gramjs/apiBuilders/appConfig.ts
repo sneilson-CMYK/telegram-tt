@@ -157,6 +157,7 @@ export interface GramJsAppConfig extends LimitsConfig {
   bot_allowed_suffixes?: string[];
   call_requests_disabled?: boolean;
   conference_call_size_limit?: number;
+  group_call_message_length_limit?: number;
 }
 
 function buildEmojiSounds(appConfig: GramJsAppConfig) {
@@ -332,6 +333,7 @@ export function buildAppConfig(json: GramJs.TypeJSONValue, hash: number): ApiApp
     botAllowedSuffixes: appConfig.bot_allowed_suffixes,
     areCallRequestsDisabled: appConfig.call_requests_disabled,
     conferenceCallSizeLimit: appConfig.conference_call_size_limit,
+    groupCallMessageLengthLimit: appConfig.group_call_message_length_limit,
   };
 
   return {

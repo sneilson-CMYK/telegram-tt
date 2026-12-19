@@ -117,11 +117,6 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
     case 'deleteGroupCallMessages': {
       return deleteGroupCallMessages(global, update.groupCallId, update.messageIds);
     }
-    case 'updateGroupCallEncryptedMessage': {
-      // TODO(e2e): Decrypt the message with the joined conference call's key. Until the chat of such a call is
-      // supported, the message is dropped.
-      return undefined;
-    }
     case 'newMessage': {
       if (update.message.content.action?.type !== 'conferenceCall') return undefined;
 

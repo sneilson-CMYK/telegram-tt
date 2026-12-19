@@ -23,7 +23,9 @@ import { updateGroupCall, updateGroupCallParticipant } from '../../reducers/call
 import { updateTabState } from '../../reducers/tabs';
 import { selectPeer } from '../../selectors';
 import { selectActiveGroupCall, selectGroupCallParticipant, selectPhoneCallUser } from '../../selectors/calls';
-import { handleConferenceChainBlocks, scheduleConferenceRemovalCheck } from '../api/calls.async';
+import {
+  handleConferenceChainBlocks, handleConferenceMessage, scheduleConferenceRemovalCheck,
+} from '../api/calls.async';
 
 let phoneCallSignalingDataPromise = Promise.resolve();
 let groupCallNegotiationPromise = Promise.resolve();
@@ -191,6 +193,10 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
       if (activeGroupCallId === update.groupCallId) {
         handleConferenceChainBlocks(update);
       }
+      break;
+    }
+    case 'updateGroupCallEncryptedMessage': {
+      void handleConferenceMessage(update);
       break;
     }
     case 'updateGroupCallConnection': {

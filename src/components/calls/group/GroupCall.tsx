@@ -1186,9 +1186,9 @@ const GroupCall = ({
         unreadCounts={chatUnreadCounts}
         roomChatUnreadCount={roomChatUnreadCount}
         onTogglePinCamera={handleTogglePinnedCamera}
-        // The chats are part of the call window with videos. An encrypted call has no room chat yet.
+        // The chats are part of the call window with videos
         onOpenChat={isVideoLayout ? handleOpenChat : undefined}
-        onOpenRoomChat={isVideoLayout && !isConference ? handleOpenRoomChat : undefined}
+        onOpenRoomChat={isVideoLayout ? handleOpenRoomChat : undefined}
       />
     );
   }

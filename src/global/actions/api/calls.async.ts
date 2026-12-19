@@ -1,4 +1,6 @@
-import type { ApiError, ApiGroupCall, ApiUpdateGroupCallChainBlocks } from '../../../api/types';
+import type {
+  ApiError, ApiGroupCall, ApiUpdateGroupCallChainBlocks, ApiUpdateGroupCallEncryptedMessage,
+} from '../../../api/types';
 import type { E2eCallUpdate } from '../../../lib/tde2e/e2eCall';
 import type { JoinGroupCallPayload } from '../../../lib/vibecalls';
 import type { ConferenceChain } from '../../../lib/vibecalls/group/conferenceChain';
@@ -23,6 +25,12 @@ import { EMOJI_DATA, EMOJI_OFFSETS } from '../../../util/phoneCallEmojiConstants
 import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
+import {
+  buildConferenceCallMessageKey,
+  decodeConferenceCallMessage,
+  DEFAULT_GROUP_CALL_MESSAGE_LENGTH_LIMIT,
+  encodeConferenceCallMessage,
+} from '../../helpers/conferenceCallMessages';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
   addGroupCallMessage,
@@ -57,6 +65,10 @@ const INVITE_FAILED_ERROR = 'INVITE_FAILED';
 
 // One's own messages in a call's chat count down from here until the server gives them their IDs
 let lastLocalMessageId = 0;
+// The server does not number the messages of a conference call, so the ones that come are numbered here
+let lastConferenceMessageId = 0;
+// The messages of the joined conference call that have come, by `buildConferenceCallMessageKey`
+const conferenceMessageKeys = new Set<string>();
 // The key chain of the conference call that is joined
 let conferenceChain: ConferenceChain | undefined;
 let lastConferenceRejoinTime = 0;
@@ -82,9 +94,15 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
     return;
   }
 
-  global = updateActiveGroupCall(
-    global, { connectionState: 'disconnected', e2eEmoji: undefined }, groupCall.participantsCount - 1,
-  );
+  // The messages of a conference call can be read in the call only. They stay while it is joined again with a new key.
+  const shouldClearMessages = groupCall.isConference && rejoin?.id !== groupCall.id;
+  if (shouldClearMessages) conferenceMessageKeys.clear();
+
+  global = updateActiveGroupCall(global, {
+    connectionState: 'disconnected',
+    e2eEmoji: undefined,
+    messages: shouldClearMessages ? undefined : groupCall.messages,
+  }, groupCall.participantsCount - 1);
   global = {
     ...global,
     groupCalls: {
@@ -225,7 +243,8 @@ addActionHandler('toggleGroupCallMute', async (global, actions, payload): Promis
   });
 });
 
-// The message shows right away. The server sends it back as every participant gets it, which takes its place.
+// The message shows right away. The server sends it back as every participant gets it, which takes its place. A
+// conference call's message is encrypted, and the one that shows stays.
 addActionHandler('sendGroupCallMessage', async (global, actions, payload): Promise<void> => {
   const { text } = payload;
   const groupCall = selectActiveGroupCall(global);
@@ -239,7 +258,9 @@ addActionHandler('sendGroupCallMessage', async (global, actions, payload): Promi
   });
   setGlobal(global);
 
-  const isSent = await callApi('sendGroupCallMessage', { call: groupCall, text });
+  const isSent = groupCall.isConference
+    ? await sendConferenceMessage(groupCall, text)
+    : await callApi('sendGroupCallMessage', { call: groupCall, text });
   if (isSent) return;
 
   global = getGlobal();
@@ -562,6 +583,69 @@ export function handleConferenceChainBlocks({ subChainId, blocks, nextOffset }: 
 // The participants of the joined conference call have changed, and some may have left its chain behind
 export function scheduleConferenceRemovalCheck() {
   conferenceChain?.scheduleRemovalCheck();
+}
+
+// A message of the joined conference call's chat, which only its participants can decrypt. One that cannot be read is
+// dropped, and so is one that came already. The server may send one's own message back, which `tde2e` refuses to
+// decrypt, so it is not tried: it shows as it was sent.
+export async function handleConferenceMessage({
+  groupCallId, fromId, encryptedMessage,
+}: ApiUpdateGroupCallEncryptedMessage) {
+  let global = getGlobal();
+  if (!conferenceChain || global.groupCalls.activeGroupCallId !== groupCallId) {
+    logConferenceCall('message for a call that is not joined dropped');
+    return;
+  }
+  if (fromId === global.currentUserId) return;
+
+  const e2e = await import('../../../lib/tde2e/e2eCall');
+  let data: string;
+  try {
+    data = await e2e.decryptE2eCallData({ fromUserId: fromId, data: encryptedMessage });
+  } catch (err) {
+    logConferenceCall('message not decrypted', err);
+    return;
+  }
+
+  global = getGlobal();
+  if (global.groupCalls.activeGroupCallId !== groupCallId) return;
+
+  const maxTextLength = global.appConfig.groupCallMessageLengthLimit ?? DEFAULT_GROUP_CALL_MESSAGE_LENGTH_LIMIT;
+  const message = decodeConferenceCallMessage(data, maxTextLength);
+  if (!message) {
+    logConferenceCall('message ignored');
+    return;
+  }
+
+  const key = buildConferenceCallMessageKey(fromId, message.randomId);
+  if (conferenceMessageKeys.has(key)) return;
+  conferenceMessageKeys.add(key);
+
+  lastConferenceMessageId++;
+  global = addGroupCallMessage(global, groupCallId, {
+    id: lastConferenceMessageId, senderId: fromId, date: getServerTime(), text: { text: message.text },
+  });
+  setGlobal(global);
+}
+
+// The message is encrypted with the call's key, as the official apps send it
+async function sendConferenceMessage(groupCall: ApiGroupCall, text: string) {
+  const e2e = await import('../../../lib/tde2e/e2eCall');
+  try {
+    const encryptedMessage = await e2e.encryptE2eCallData({
+      data: encodeConferenceCallMessage({ randomId: generateConferenceMessageRandomId(), text }),
+    });
+    return await callApi('sendGroupCallEncryptedMessage', { call: groupCall, encryptedMessage });
+  } catch (err) {
+    logConferenceCall('message not sent', err);
+    return undefined;
+  }
+}
+
+// A signed 64-bit integer that is not 0, as the official apps make it
+function generateConferenceMessageRandomId(): string {
+  const [randomId] = crypto.getRandomValues(new BigInt64Array(1));
+  return randomId ? randomId.toString() : generateConferenceMessageRandomId();
 }
 
 // The ones of the chain's users that the server no longer has in the call. Only those who are missing from the known

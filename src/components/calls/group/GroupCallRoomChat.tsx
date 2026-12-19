@@ -6,8 +6,10 @@ import { getActions, withGlobal } from '../../../global';
 import type { ApiGroupCallMessage } from '../../../api/types';
 
 import { requestMeasure, requestMutation } from '../../../lib/fasterdom/fasterdom';
+import { DEFAULT_GROUP_CALL_MESSAGE_LENGTH_LIMIT } from '../../../global/helpers/conferenceCallMessages';
 import { selectGroupCall } from '../../../global/selectors/calls';
 import buildClassName from '../../../util/buildClassName';
+import { getUtf8Length } from '../../../util/text/textFormat';
 
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
@@ -31,6 +33,9 @@ type StateProps = {
   areMessagesEnabled?: boolean;
   // Who one's own messages come from: oneself, or the channel the call was joined as
   selfId?: string;
+  // Set for a conference call: the server cannot see how long its encrypted messages are, and the participants' apps
+  // drop longer ones
+  maxTextLength?: number;
 };
 
 // The call's own chat, which every participant sees. Its messages are gone with the call.
@@ -38,9 +43,10 @@ const GroupCallRoomChat = ({
   messages,
   areMessagesEnabled,
   selfId,
+  maxTextLength,
   onBack,
 }: OwnProps & StateProps) => {
-  const { sendGroupCallMessage } = getActions();
+  const { sendGroupCallMessage, showNotification } = getActions();
 
   const lang = useLang();
   const listRef = useRef<HTMLDivElement>();
@@ -92,6 +98,18 @@ const GroupCallRoomChat = ({
   const submit = useLastCallback(() => {
     const trimmedText = text.trim();
     if (!trimmedText) return;
+
+    const extraLength = maxTextLength !== undefined ? getUtf8Length(trimmedText) - maxTextLength : 0;
+    if (extraLength > 0) {
+      showNotification({
+        message: {
+          key: 'ErrorMessageTooLong',
+          variables: { count: extraLength },
+          options: { pluralValue: extraLength },
+        },
+      });
+      return;
+    }
 
     sendGroupCallMessage({ text: trimmedText });
     isAtBottomRef.current = true;
@@ -167,12 +185,17 @@ const GroupCallRoomChat = ({
 
 export default memo(withGlobal<OwnProps>(
   (global, { groupCallId }): Complete<StateProps> => {
-    const { messages, areMessagesEnabled, localJoinAsId } = selectGroupCall(global, groupCallId) || {};
+    const {
+      messages, areMessagesEnabled, localJoinAsId, isConference,
+    } = selectGroupCall(global, groupCallId) || {};
 
     return {
       messages,
       areMessagesEnabled,
       selfId: localJoinAsId ?? global.currentUserId,
+      maxTextLength: isConference
+        ? global.appConfig.groupCallMessageLengthLimit ?? DEFAULT_GROUP_CALL_MESSAGE_LENGTH_LIMIT
+        : undefined,
     };
   },
 )(GroupCallRoomChat));

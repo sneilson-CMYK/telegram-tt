@@ -441,6 +441,8 @@ export interface ApiAppConfig {
   // Set for a session that is not to ring for calls
   areCallRequestsDisabled?: boolean;
   conferenceCallSizeLimit?: number;
+  // The longest message of a call's chat, in code points
+  groupCallMessageLengthLimit?: number;
 }
 
 export interface ApiConfig {
