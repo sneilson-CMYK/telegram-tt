@@ -3553,6 +3553,10 @@ export interface LangPair {
   'LiveStreamUnsupported': undefined;
   'GroupCallsUnsupported': undefined;
   'ConferenceCallUnsupported': undefined;
+  'ConferenceCallJoinFailed': undefined;
+  'ConferenceCallNotAccessible': undefined;
+  'ConferenceCallEncryptionFailed': undefined;
+  'ConferenceCallEmojiHint': undefined;
   'MiniAppQrScanUnsupported': undefined;
   'PageTitleInactive': undefined;
   'SettingsKeywordsChatBackground': undefined;

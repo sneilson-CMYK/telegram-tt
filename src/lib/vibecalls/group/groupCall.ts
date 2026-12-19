@@ -1,3 +1,4 @@
+import type { E2eCallMediaKind } from '../../tde2e/e2eCall';
 import type { Conference, Ssrc } from '../sdp/buildSdp';
 import type {
   GroupCallConnectionData, GroupCallConnectionState, GroupCallParticipant, JoinGroupCallPayload, PayloadType,
@@ -8,6 +9,7 @@ import type { GroupCallDataChannelMessage } from './dataChannelMessages';
 import { DEBUG_CALLS } from '../../../config';
 import { logDebugMessage } from '../../../util/debugConsole';
 import Deferred from '../../../util/Deferred';
+import { omit } from '../../../util/iteratees';
 import safePlay from '../../../util/safePlay';
 import { black, silence } from '../fallbackMedia';
 import buildSdp, { addSsrc, setSsrcRemoved } from '../sdp/buildSdp';
@@ -46,6 +48,16 @@ const CAMERA_START_TIMEOUT = 5000;
 const STALLED_VIDEO_REPORT_INTERVAL = 10000;
 const VIDEO_RTP_CLOCK_RATE = 90000;
 const VIDEO_CODECS_WITH_FIXED_CLOCK_RATE = new Set(['VP8', 'VP9', 'H264']);
+// Telegram's apps drop the encrypted frames of other codecs (tgcalls `encryptGroupVideoFrame`)
+const E2E_VIDEO_CODECS = new Set(['VP8', 'H264']);
+// Out-of-band H264 parameters make the browser put them into key frames, which then fail to decrypt
+const H264_SPROP_PARAMETER = 'sprop-parameter-sets';
+// How often one's own volume is given to the encryption, which sends it within the sound
+const E2E_AUDIO_LEVEL_INTERVAL = 100;
+// The others' volumes in an encrypted call come with their sound. One whose sound stops is not speaking anymore.
+const E2E_AUDIO_LEVEL_TIMEOUT = 1000;
+
+type E2eCall = typeof import('../../tde2e/e2eCall');
 
 type GroupCallState = {
   connection?: RTCPeerConnection;
@@ -84,6 +96,13 @@ type GroupCallState = {
   audioStream?: MediaStream;
   audioSource?: MediaStreamAudioSourceNode;
   audioAnalyser?: AnalyserNode;
+  // The end-to-end encryption of a conference call
+  e2e?: E2eCall;
+  e2eReceivers?: WeakSet<RTCRtpReceiver>;
+  e2eAudioLevelInterval?: number;
+  lastE2eAudioLevel?: number;
+  // When each participant's volume last came
+  e2eAudioLevelTimes?: Record<string, number>;
 };
 
 let state: GroupCallState | undefined;
@@ -281,6 +300,23 @@ function buildPayloadTypeLines(payloadType: PayloadType) {
   });
 
   return lines;
+}
+
+// The video codecs of an encrypted call, with their retransmission. VP8 goes first, which makes it the one sent: frames
+// of H264 need more care to stay decodable when encrypted. H264 still comes from Telegram's apps, which prefer it.
+function filterE2eVideoPayloadTypes(payloadTypes: PayloadType[]) {
+  const codecs = payloadTypes.filter(({ name }) => E2E_VIDEO_CODECS.has(name.toUpperCase()))
+    .sort((a, b) => Number(b.name.toUpperCase() === 'VP8') - Number(a.name.toUpperCase() === 'VP8'))
+    .map((payloadType) => (payloadType.parameters?.[H264_SPROP_PARAMETER] === undefined ? payloadType : {
+      ...payloadType,
+      parameters: omit(payloadType.parameters, [H264_SPROP_PARAMETER]),
+    }));
+  const codecIds = new Set(codecs.map(({ id }) => id));
+  const retransmissions = payloadTypes.filter(({ name, parameters }) => (
+    name.toUpperCase() === 'RTX' && codecIds.has(Number(parameters?.apt))
+  ));
+
+  return [...codecs, ...retransmissions];
 }
 
 function mungePresentationOfferSdp(sdp: string) {
@@ -806,6 +842,14 @@ export function leaveGroupCall() {
   if (state.stalledVideoInterval) {
     clearInterval(state.stalledVideoInterval);
   }
+  if (state.e2eAudioLevelInterval) {
+    clearInterval(state.e2eAudioLevelInterval);
+  }
+  state.e2e?.stopE2eCall().catch((err) => {
+    logGroupCall('encryption stop failed', {
+      error: summarizeError(err),
+    });
+  });
   if (videoActivityCheckTimeout) {
     clearTimeout(videoActivityCheckTimeout);
     videoActivityCheckTimeout = undefined;
@@ -830,22 +874,64 @@ export function leaveGroupCall() {
 function analyzeAmplitudes() {
   if (!state || !state.participantFunctions) return;
 
+  const { e2eAudioLevelTimes } = state;
+  if (e2eAudioLevelTimes) {
+    const now = Date.now();
+    Object.keys(e2eAudioLevelTimes).forEach((id) => {
+      if (now - e2eAudioLevelTimes[id] < E2E_AUDIO_LEVEL_TIMEOUT) return;
+
+      delete e2eAudioLevelTimes[id];
+      updateAmplitude(id, 0);
+    });
+  }
+
   Object.keys(state.participantFunctions).forEach((id) => {
+    // In an encrypted call the others' volumes come with their sound, see `setGroupCallAudioLevels`
+    if (e2eAudioLevelTimes && id !== state!.myId) return;
+
     const participantFunctions = state!.participantFunctions![id];
     if (!participantFunctions) return;
 
     const { getCurrentAmplitude } = participantFunctions;
 
     if (getCurrentAmplitude) {
-      const amplitude = getCurrentAmplitude();
-      const prevAmplitude = state!.speaking![id] || 0;
-      state!.speaking![id] = amplitude;
-      if ((amplitude > THRESHOLD && prevAmplitude <= THRESHOLD)
-        || (amplitude <= THRESHOLD && prevAmplitude > THRESHOLD)) {
-        updateGroupCallStreams(id);
-      }
+      updateAmplitude(id, getCurrentAmplitude());
     }
   });
+}
+
+function updateAmplitude(userId: string, amplitude: number) {
+  const prevAmplitude = state!.speaking![userId] || 0;
+  state!.speaking![userId] = amplitude;
+  if ((amplitude > THRESHOLD && prevAmplitude <= THRESHOLD)
+    || (amplitude <= THRESHOLD && prevAmplitude > THRESHOLD)) {
+    updateGroupCallStreams(userId);
+  }
+}
+
+// The volumes (0..1) of the others in an encrypted call, which come within their sound. Telegram's apps ignore the
+// level in the RTP header of such a call, so the speaking indicators follow these.
+export function setGroupCallAudioLevels(levels: Record<string, number>) {
+  const e2eAudioLevelTimes = state?.e2eAudioLevelTimes;
+  if (!e2eAudioLevelTimes) return;
+
+  const now = Date.now();
+  Object.keys(levels).forEach((id) => {
+    e2eAudioLevelTimes[id] = now;
+    updateAmplitude(id, levels[id]);
+  });
+}
+
+// One's own volume goes to the others within the encrypted sound, where their speaking indicators take it from
+function sendE2eAudioLevel() {
+  if (!state?.e2e || !state.myId) return;
+
+  const level = isStreamEnabled('audio') ? state.participantFunctions?.[state.myId]?.getCurrentAmplitude?.() || 0 : 0;
+  // Silence is told once
+  if (!level && !state.lastE2eAudioLevel) return;
+
+  state.lastE2eAudioLevel = level;
+  state.e2e.setE2eAudioLevel({ level, isSpeech: level > THRESHOLD });
 }
 
 function getRemoteVideoHeightsByEndpoint() {
@@ -1287,6 +1373,9 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
     }
   });
 
+  // Before the negotiation, after which the new sources bring media
+  updateE2eSsrcUsers();
+
   if (state.updatingParticipantsQueue) {
     state.updatingParticipantsQueue.push(conference);
     return;
@@ -1316,6 +1405,25 @@ export async function handleUpdateGroupCallParticipants(updatedParticipants: Gro
       state.updatingParticipantsQueue = undefined;
     }
   }
+}
+
+// The encryption tells each received frame's sender by its source: every audio, video and screen sharing source of
+// every participant
+function updateE2eSsrcUsers() {
+  if (!state?.e2e || !state.conference?.ssrcs) return;
+
+  const userIdBySsrc: Record<number, string> = {};
+  state.conference.ssrcs.forEach(({ userId, isMain, sourceGroups }) => {
+    if (isMain || !userId) return;
+
+    sourceGroups.forEach(({ sources }) => {
+      sources.forEach((source) => {
+        userIdBySsrc[fromTelegramSource(source)] = userId;
+      });
+    });
+  });
+
+  state.e2e.setE2eSsrcUsers(userIdBySsrc);
 }
 //
 // function sendDataChannelMessage(message: GroupCallDataChannelMessage) {
@@ -1350,6 +1458,7 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
     return;
   }
 
+  const videoPayloadTypes = data.video['payload-types'];
   const newConference: Conference = {
     ...conference,
     ssrcs: conference.ssrcs,
@@ -1359,12 +1468,13 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
     audioPayloadTypes: data.audio?.['payload-types'] || conference.audioPayloadTypes || [],
     videoExtensions: data.video['rtp-hdrexts'],
     // These codecs require a 90 kHz RTP clock, even when the server advertises another rate
-    videoPayloadTypes: data.video['payload-types'].map((payloadType) => ({
-      ...payloadType,
-      clockrate: VIDEO_CODECS_WITH_FIXED_CLOCK_RATE.has(payloadType.name.toUpperCase())
-        ? VIDEO_RTP_CLOCK_RATE : payloadType.clockrate,
-      channels: 0,
-    })),
+    videoPayloadTypes: (state.e2e ? filterE2eVideoPayloadTypes(videoPayloadTypes) : videoPayloadTypes)
+      .map((payloadType) => ({
+        ...payloadType,
+        clockrate: VIDEO_CODECS_WITH_FIXED_CLOCK_RATE.has(payloadType.name.toUpperCase())
+          ? VIDEO_RTP_CLOCK_RATE : payloadType.clockrate,
+        channels: 0,
+      })),
   };
 
   state = {
@@ -1390,6 +1500,12 @@ export async function handleUpdateGroupCallConnection(data: GroupCallConnectionD
 }
 
 function handleTrack(e: RTCTrackEvent) {
+  // A reopened section brings its track again, through the same receiver
+  if (state?.e2eReceivers && !state.e2eReceivers.has(e.receiver)) {
+    state.e2eReceivers.add(e.receiver);
+    state.e2e!.attachE2eReceiver(e.receiver, e.track.kind as E2eCallMediaKind);
+  }
+
   if (!state || !state.audioElement || !state.audioContext || !state.mediaStream) {
     logGroupCall('remote track skipped: incomplete state', {
       track: summarizeTrack(e.track),
@@ -1517,7 +1633,10 @@ function initializeConnection(
   const dataChannel = isPresentation ? undefined : createDataChannel(connection);
 
   streams.forEach((stream) => stream.getTracks().forEach((track) => {
-    connection.addTrack(track, stream);
+    const sender = connection.addTrack(track, stream);
+    // Before the connection is negotiated, so that nothing goes out unencrypted. The microphone and the cameras that
+    // are turned on later take the place of these tracks in the same senders.
+    state?.e2e?.attachE2eSender(sender, track.kind as E2eCallMediaKind);
   }));
 
   if (!isPresentation) {
@@ -1694,12 +1813,16 @@ export async function startSharingScreen(): Promise<JoinGroupCallPayload | undef
   }
 }
 
-export function joinGroupCall(
+// With `isE2e`, every sent and received frame goes through the encryption of a conference call. Its module is loaded
+// for such a call only.
+export async function joinGroupCall(
   myId: string,
   audioContext: AudioContext,
   audioElement: HTMLAudioElement,
   onUpdate: (...args: any[]) => void,
+  isE2e?: boolean,
 ): Promise<JoinGroupCallPayload | undefined> {
+  const e2e = isE2e ? await import('../../tde2e/e2eCall') : undefined;
   if (state) {
     throw Error('Already in call');
   }
@@ -1707,6 +1830,7 @@ export function joinGroupCall(
   logGroupCall('join', {
     myId,
     audioContextState: audioContext.state,
+    isE2e,
   });
   updateConnectionState('connecting');
 
@@ -1729,6 +1853,10 @@ export function joinGroupCall(
     audioContext,
     mediaStream,
     lastMid: DEFAULT_MID,
+    e2e,
+    e2eReceivers: e2e && new WeakSet(),
+    e2eAudioLevelInterval: e2e && window.setInterval(sendE2eAudioLevel, E2E_AUDIO_LEVEL_INTERVAL),
+    e2eAudioLevelTimes: e2e && {},
   };
   void applySpeakerPreference(audioContext);
 

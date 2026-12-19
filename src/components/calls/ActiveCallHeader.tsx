@@ -96,7 +96,8 @@ const ActiveCallHeader = ({
         <span className="title">
           {groupCall && isPoppedOut
             ? lang('GroupCallPoppedOut')
-            : phoneCallUser?.firstName || groupCall?.title || lang('VoipGroupVoiceChat')}
+            : phoneCallUser?.firstName || groupCall?.title
+              || lang(groupCall?.isConference ? 'ActionConferenceCall' : 'VoipGroupVoiceChat')}
         </span>
         {groupCall && (
           <div className="ActiveCallHeader-actions">

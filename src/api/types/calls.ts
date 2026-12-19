@@ -56,6 +56,8 @@ export interface ApiGroupCall {
   participants: Record<string, GroupCallParticipant>;
   connectionState: GroupCallConnectionState;
   isSpeakerDisabled?: boolean;
+  // The emoji of the key of the conference call that is joined, once its participants have proved that they share it
+  e2eEmoji?: string;
 }
 
 // A call as the server is asked about it: by its id, by the slug of its link or by the message that invites to it

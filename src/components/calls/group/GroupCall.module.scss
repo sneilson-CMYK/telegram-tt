@@ -401,6 +401,14 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
+// The emoji of an encrypted call's key, beside its title or after its participants count
+.e2eEmoji {
+  cursor: default;
+  flex-shrink: 0;
+  margin-inline-start: 0.5rem;
+  white-space: nowrap;
+}
+
 .headerStalledCameras {
   overflow: hidden;
   min-width: 0;

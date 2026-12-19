@@ -54,6 +54,10 @@ export function selectPhoneCallUser<T extends GlobalState>(global: T) {
 export function selectCanInviteToActiveGroupCall<T extends GlobalState>(global: T) {
   const groupCall = selectActiveGroupCall(global);
 
+  if (groupCall?.isConference) {
+    return Boolean(groupCall.inviteLink);
+  }
+
   if (!groupCall || !groupCall.chatId) {
     return false;
   }

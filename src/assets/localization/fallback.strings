@@ -4707,7 +4707,11 @@
 "VoiceChatJoinFailed" = "Failed to join video chat";
 "LiveStreamUnsupported" = "Big live streams are not yet supported";
 "GroupCallsUnsupported" = "Sorry, your browser doesn't support group calls";
-"ConferenceCallUnsupported" = "Encrypted group calls are not supported yet";
+"ConferenceCallUnsupported" = "Sorry, your browser doesn't support encrypted group calls";
+"ConferenceCallJoinFailed" = "Failed to join the group call";
+"ConferenceCallNotAccessible" = "This group call is no longer accessible";
+"ConferenceCallEncryptionFailed" = "The group call's encryption stopped working, so you have left the call";
+"ConferenceCallEmojiHint" = "These emoji stand for the call's encryption key. Everyone in the call sees the same ones, and they change when someone joins or leaves.";
 "MiniAppQrScanUnsupported" = "Scanning QR code is not supported in this client yet";
 "PageTitleInactive" = "[Inactive]";
 "PageTitleNotifications_one" = "{count} notification";

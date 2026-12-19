@@ -163,6 +163,15 @@ addActionHandler('createGroupCallInviteLink', async (global, actions, payload): 
   const { tabId = getCurrentTabId() } = payload || {};
   const groupCall = selectActiveGroupCall(global);
 
+  // A conference call has a link of its own
+  if (groupCall?.isConference) {
+    if (!groupCall.inviteLink) return;
+
+    copyTextToClipboard(groupCall.inviteLink);
+    actions.showNotification({ message: { key: 'LinkCopied' }, tabId });
+    return;
+  }
+
   if (!groupCall || !groupCall.chatId) {
     return;
   }
@@ -224,6 +233,14 @@ addActionHandler('joinVoiceChatByLink', async (global, actions, payload): Promis
 addActionHandler('joinConferenceCallByLink', async (global, actions, payload): Promise<void> => {
   const { slug, tabId = getCurrentTabId() } = payload;
 
+  // The encryption is loaded for a conference call only
+  const { IS_E2E_CALL_SUPPORTED } = await import('../../../lib/tde2e/e2eCall');
+  if (!IS_E2E_CALL_SUPPORTED) {
+    actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
+    return;
+  }
+
+  global = getGlobal();
   const groupCall = await fetchGroupCall(global, { slug });
   if (!groupCall) return;
 
@@ -231,8 +248,7 @@ addActionHandler('joinConferenceCallByLink', async (global, actions, payload): P
   global = updateGroupCall(global, groupCall.id, { slug });
   setGlobal(global);
 
-  // TODO(e2e): Join the call once encrypted group calls are supported
-  actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
+  actions.requestMasterAndJoinGroupCall({ id: groupCall.id, accessHash: groupCall.accessHash, tabId });
 });
 
 addActionHandler('requestMasterAndJoinGroupCall', (global, actions, payload): ActionReturnType => {

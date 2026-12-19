@@ -38,6 +38,7 @@ import { IS_DOCUMENT_PICTURE_IN_PICTURE_SUPPORTED } from '../../../util/browser/
 import buildClassName from '../../../util/buildClassName';
 import { compact } from '../../../util/iteratees';
 import { playNotifySound } from '../../../util/notifications';
+import renderText from '../../common/helpers/renderText';
 import { keepCallChatDraftsFor } from './helpers/callChatDrafts';
 import { getCallLayoutPrefs, updateCallLayoutPrefs } from './helpers/callLayoutPrefs';
 import { markGroupCallActive } from './helpers/callPageGuard';
@@ -151,6 +152,9 @@ type StateProps = {
   // The latest message of the call's own chat
   lastRoomMessageId?: number;
   isLastRoomMessageOwn: boolean;
+  // An encrypted call with no chat behind it
+  isConference?: boolean;
+  e2eEmoji?: string;
 };
 
 const GroupCall = ({
@@ -170,6 +174,8 @@ const GroupCall = ({
   chatId,
   lastRoomMessageId,
   isLastRoomMessageOwn,
+  isConference,
+  e2eEmoji,
 }: OwnProps & StateProps) => {
   const {
     toggleGroupCallVideo,
@@ -320,7 +326,7 @@ const GroupCall = ({
   // The server's count runs behind in a busy call, and it never is less than the participants that are listed
   const shownParticipantsCount = Math.max(participantsCount, Object.keys(participants).length);
 
-  const groupCallTitle = title || lang('VoipGroupVoiceChat');
+  const groupCallTitle = title || lang(isConference ? 'ActionConferenceCall' : 'VoipGroupVoiceChat');
   const membersString = lang('Participants', {
     count: lang.number(shownParticipantsCount),
   }, { pluralValue: shownParticipantsCount });
@@ -1173,9 +1179,9 @@ const GroupCall = ({
         unreadCounts={chatUnreadCounts}
         roomChatUnreadCount={roomChatUnreadCount}
         onTogglePinCamera={handleTogglePinnedCamera}
-        // The chats are part of the call window with videos
+        // The chats are part of the call window with videos. An encrypted call has no room chat yet.
         onOpenChat={isVideoLayout ? handleOpenChat : undefined}
-        onOpenRoomChat={isVideoLayout ? handleOpenRoomChat : undefined}
+        onOpenRoomChat={isVideoLayout && !isConference ? handleOpenRoomChat : undefined}
       />
     );
   }
@@ -1214,6 +1220,17 @@ const GroupCall = ({
         )}
         {isLoading && <Spinner className={styles.toolbarSpinner} color="white" />}
       </Button>
+    );
+  }
+
+  // The emoji of the call's encryption key, which everyone in the call compares
+  function renderE2eEmoji() {
+    if (!e2eEmoji) return undefined;
+
+    return (
+      <span className={styles.e2eEmoji} title={lang('ConferenceCallEmojiHint')}>
+        {renderText(e2eEmoji, ['emoji'])}
+      </span>
     );
   }
 
@@ -1360,8 +1377,9 @@ const GroupCall = ({
               )}
 
               <h3 className={buildClassName(styles.title, styles.toolbarTitle)}>
-                {title || lang('VoipGroupVoiceChat')}
+                {groupCallTitle}
               </h3>
+              {renderE2eEmoji()}
 
               {isDataSaver && (
                 <span className={styles.headerBadge} title={lang('GroupCallDataSaver')}>
@@ -1592,6 +1610,7 @@ const GroupCall = ({
               {!isVideoLayout && (
                 <span className={styles.subtitle}>
                   {membersString}
+                  {renderE2eEmoji()}
                 </span>
               )}
               {isVideoLayout && stalledCamerasCount > 0 && renderStalledCameras()}
@@ -1845,6 +1864,7 @@ export default memo(withGlobal<OwnProps>(
   (global, { groupCallId }): Complete<StateProps> => {
     const {
       connectionState, title, participants, participantsCount, chatId, accessHash, inviteHash, messages, localJoinAsId,
+      isConference, e2eEmoji,
     } = selectGroupCall(global, groupCallId) || {};
     const lastRoomMessage = messages?.[messages.length - 1];
 
@@ -1870,6 +1890,8 @@ export default memo(withGlobal<OwnProps>(
       chatId,
       lastRoomMessageId: lastRoomMessage?.id,
       isLastRoomMessageOwn: lastRoomMessage?.senderId === (localJoinAsId ?? global.currentUserId),
+      isConference,
+      e2eEmoji,
     };
   },
 )(GroupCall));

@@ -13,6 +13,7 @@ import {
   validateDhPublicValue,
 } from '../../../lib/gramjs/Helpers';
 
+import { buildEmojiFingerprint } from '../../../util/emojiFingerprint';
 import {
   bufferFromUtf8, bufferToUtf8, compareBuffersConstantTime, concat, readUint32BE, readUint32LE, writeUint32BE,
 } from '../../../util/encoding/buffer';
@@ -359,33 +360,11 @@ class PhoneCallState {
   }
 }
 
-// https://github.com/TelegramV/App/blob/ead52320975362139cabad18cf8346f98c349a22/src/js/MTProto/Calls/Internal.js#L72
-function computeEmojiIndex(bytes: Uint8Array) {
-  return ((BigInt(bytes[0]) & 0x7Fn) << 56n)
-    | ((BigInt(bytes[1]) << 48n))
-    | ((BigInt(bytes[2]) << 40n))
-    | ((BigInt(bytes[3]) << 32n))
-    | ((BigInt(bytes[4]) << 24n))
-    | ((BigInt(bytes[5]) << 16n))
-    | ((BigInt(bytes[6]) << 8n))
-    | ((BigInt(bytes[7])));
-}
-
 async function generateEmojiFingerprint(
   authKey: Uint8Array, gA: Uint8Array, emojiData: Uint16Array, emojiOffsets: number[],
 ) {
   const hash = await sha256(concat(new Uint8Array(authKey), new Uint8Array(gA)));
-  const result = [];
-  const emojiCount = emojiOffsets.length - 1;
-  const kPartSize = 8;
-  for (let partOffset = 0; partOffset !== hash.byteLength; partOffset += kPartSize) {
-    const value = computeEmojiIndex(hash.subarray(partOffset, partOffset + kPartSize));
-    const index = Number(value % BigInt(emojiCount));
-    const offset = emojiOffsets[index];
-    const size = emojiOffsets[index + 1] - offset;
-    result.push(String.fromCharCode(...emojiData.subarray(offset, offset + size)));
-  }
-  return result.join('');
+  return buildEmojiFingerprint(hash, emojiData, emojiOffsets);
 }
 
 async function validateGAHash(gA: Uint8Array, expectedHash: Uint8Array) {
