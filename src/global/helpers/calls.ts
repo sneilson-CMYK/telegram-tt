@@ -26,8 +26,8 @@ export function getConferenceCallMessageState({
 }
 
 // What a new message does as an invitation of the current user to a conference call. It rings unless the session does
-// not take calls, the user is in that call already, or it rings already. While the user is in another call, or once it
-// is older than the time a call rings, it is declined.
+// not take calls, the user is in that call already, it rings already, or it is older than the time a call rings. While
+// the user is in another call, it is declined.
 export function getConferenceInviteDecision({
   message, currentUserId, serverTime, ringTimeoutMs, activeGroupCallId, ringingCallId, isInCall,
   areCallRequestsDisabled,
@@ -48,8 +48,10 @@ export function getConferenceInviteDecision({
   if (message.isOutgoing || message.senderId === currentUserId || message.chatId === currentUserId) return undefined;
   if (areCallRequestsDisabled) return undefined;
   if (action.callId === activeGroupCallId || action.callId === ringingCallId) return undefined;
+  // An invitation that is too old to ring is left to the server, which marks it as missed. This also keeps the ones
+  // that come as the app catches up from being declined.
+  if (message.date * 1000 + ringTimeoutMs < serverTime * 1000) return undefined;
   if (isInCall || ringingCallId) return 'decline';
-  if (message.date * 1000 + ringTimeoutMs < serverTime * 1000) return 'decline';
 
   return 'ring';
 }

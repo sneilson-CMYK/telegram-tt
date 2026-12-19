@@ -20,6 +20,7 @@ import { logDebugMessage } from '../../../util/debugConsole';
 import { buildEmojiFingerprint } from '../../../util/emojiFingerprint';
 import { getCurrentTabId } from '../../../util/establishMultitabRole';
 import { EMOJI_DATA, EMOJI_OFFSETS } from '../../../util/phoneCallEmojiConstants';
+import { pause } from '../../../util/schedulers';
 import { getServerTime } from '../../../util/serverTime';
 import { callApi } from '../../../api/gramjs';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
@@ -47,6 +48,8 @@ const HANG_UP_UI_DELAY = 500;
 const CONFERENCE_EMOJI_HASH_SIZE = 32;
 // A conference call that one loses again this soon after joining it again by itself is left
 const CONFERENCE_REJOIN_INTERVAL = 60000;
+const REJOIN_CHECK_INTERVAL = 100;
+const REJOIN_CHECKS = 50;
 const CONFERENCE_FORBIDDEN_ERRORS = new Set(['GROUPCALL_FORBIDDEN', 'GROUPCALL_INVALID']);
 const USER_ALREADY_PARTICIPANT_ERROR = 'USER_ALREADY_PARTICIPANT';
 // An invitation that the server neither took nor refused with an error
@@ -57,8 +60,8 @@ let lastLocalMessageId = 0;
 // The key chain of the conference call that is joined
 let conferenceChain: ConferenceChain | undefined;
 let lastConferenceRejoinTime = 0;
-// The conference call that its creation has joined already
-let createdConferenceCallId: string | undefined;
+// The conference call that is being connected to or is connected to: it is not connected to a second time
+let connectedConferenceCallId: string | undefined;
 
 addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<void> => {
   const {
@@ -66,13 +69,16 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
     isPageUnload, tabId = getCurrentTabId(),
   } = payload || {};
 
-  conferenceChain?.stop();
+  const pendingChain = conferenceChain;
+  pendingChain?.stop();
   conferenceChain = undefined;
-  createdConferenceCallId = undefined;
+  connectedConferenceCallId = undefined;
   if (!rejoin) lastConferenceRejoinTime = 0;
 
   const groupCall = selectActiveGroupCall(global);
   if (!groupCall) {
+    // A conference call that is still being created: its request leaves it as it comes back
+    if (pendingChain) leaveUncreatedConferenceCall(actions);
     return;
   }
 
@@ -124,6 +130,19 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
       ...rejoin,
       tabId,
     });
+
+    // The window of a call that is joined again may never have closed, and then it does not connect by itself
+    if (groupCall.isConference && rejoin.id === groupCall.id) {
+      global = getGlobal();
+      for (let i = 0; i < REJOIN_CHECKS && global.groupCalls.activeGroupCallId !== groupCall.id; i++) {
+        await pause(REJOIN_CHECK_INTERVAL);
+        global = getGlobal();
+      }
+
+      if (global.groupCalls.activeGroupCallId === groupCall.id) {
+        actions.connectToActiveGroupCall({ tabId });
+      }
+    }
   }
 });
 
@@ -264,7 +283,7 @@ addActionHandler('connectToActiveGroupCall', async (global, actions, payload): P
   const { tabId = getCurrentTabId() } = payload || {};
   const groupCall = selectActiveGroupCall(global);
   // A conference call that is created is joined by its creation, before it becomes the active call
-  if (!groupCall || groupCall.id === createdConferenceCallId) return;
+  if (!groupCall || groupCall.id === connectedConferenceCallId) return;
 
   if (groupCall.connectionState === 'discarded') {
     actions.showNotification({ message: { key: 'VoiceChatInactive' }, tabId });
@@ -286,6 +305,8 @@ addActionHandler('connectToActiveGroupCall', async (global, actions, payload): P
   const joinAs = groupCall.localJoinAsId ? selectPeer(global, groupCall.localJoinAsId) : undefined;
   if (groupCall.localJoinAsId && !joinAs) return;
 
+  // Before anything is awaited, so that the call is not connected to twice
+  if (groupCall.isConference) connectedConferenceCallId = groupCall.id;
   const e2e = groupCall.isConference ? await import('../../../lib/tde2e/e2eCall') : undefined;
   if (e2e && !e2e.IS_E2E_CALL_SUPPORTED) {
     actions.showNotification({ message: { key: 'ConferenceCallUnsupported' }, tabId });
@@ -347,7 +368,9 @@ addActionHandler('createConferenceCall', async (global, actions, payload): Promi
   const audioElement = getGroupCallAudioElement();
   const audioContext = getGroupCallAudioContext();
   const { currentUserId } = global;
-  if (!audioElement || !audioContext || !currentUserId || global.groupCalls.activeGroupCallId) return;
+  if (!audioElement || !audioContext || !currentUserId || global.groupCalls.activeGroupCallId || conferenceChain) {
+    return;
+  }
 
   const e2e = await import('../../../lib/tde2e/e2eCall');
   const params = await joinGroupCall(currentUserId, audioContext, audioElement, actions.apiUpdate, true);
@@ -429,6 +452,12 @@ async function joinConferenceCall(
         const result = await callApi('createConferenceCall', { params, publicKey, block });
         if (!result) return false;
 
+        // Left while the call was being created
+        if (conferenceChain !== chain) {
+          void callApi('leaveGroupCall', { call: result.groupCall, source: params.ssrc });
+          return false;
+        }
+
         call = result.groupCall;
         activateCreatedConferenceCall(actions, call, tabId);
         // As a join's blocks, they come during the request
@@ -459,9 +488,19 @@ async function joinConferenceCall(
   e2e.setE2eCallHandlers({
     onAudioLevels: setGroupCallAudioLevels,
     onChainFailure: handleBroken,
-    onFailure: (error) => (call
-      ? leaveFailedConferenceCall(actions, call.id, tabId, error)
-      : logConferenceCall('encryption failed', error)),
+    onFailure: (error) => {
+      if (call) {
+        leaveFailedConferenceCall(actions, call.id, tabId, error);
+        return;
+      }
+
+      // Before the call is created: its creation is not sent, as what it sends would not be encrypted
+      logConferenceCall('encryption failed', error);
+      if (conferenceChain !== chain) return;
+
+      actions.showNotification({ message: { key: 'ConferenceCallEncryptionFailed' }, tabId });
+      leaveUncreatedConferenceCall(actions);
+    },
   });
 
   let failureKey: 'ConferenceCallJoinFailed' | 'ConferenceCallNotAccessible' | 'ConferenceCallCreateFailed' = (
@@ -488,7 +527,7 @@ async function joinConferenceCall(
 }
 
 function activateCreatedConferenceCall(actions: RequiredGlobalActions, groupCall: ApiGroupCall, tabId: number) {
-  createdConferenceCallId = groupCall.id;
+  connectedConferenceCallId = groupCall.id;
   let global = getGlobal();
   // The connection is set up from before the call is known, so it shows as connecting until it says otherwise
   global = updateGroupCall(global, groupCall.id, {

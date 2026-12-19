@@ -39,7 +39,11 @@ let audioElement: HTMLAudioElement | undefined;
 let loadingParticipantsKey: string | undefined;
 let audioContext: AudioContext | undefined;
 let sounds: Record<CallSound, HTMLAudioElement>;
+// A conference call whose start neither made a call nor failed in this time can be started again
+const CONFERENCE_CALL_START_TIMEOUT = 30000;
 let conferenceInviteTimeout: number | undefined;
+// When the last conference call was started, until it is created or fails
+let startingConferenceCallTime: number | undefined;
 
 // Workaround: this function is called once on the first user interaction.
 // After that, it will be possible to play the notification on iOS without problems.
@@ -316,7 +320,10 @@ addActionHandler('joinConferenceCallByMessage', async (global, actions, payload)
 
   global = getGlobal();
   const groupCall = await fetchGroupCall(global, { inviteMessageId: messageId });
-  if (!groupCall) return;
+  if (!groupCall) {
+    actions.showNotification({ message: { key: 'ConferenceCallNotAccessible' }, tabId });
+    return;
+  }
 
   actions.requestMasterAndJoinGroupCall({ id: groupCall.id, accessHash: groupCall.accessHash, tabId });
 });
@@ -343,6 +350,10 @@ addActionHandler('startConferenceCall', async (global, actions, payload): Promis
     actions.toggleGroupCallPanel({ force: false, tabId });
     return;
   }
+
+  // One is being started already
+  if (startingConferenceCallTime && Date.now() - startingConferenceCallTime < CONFERENCE_CALL_START_TIMEOUT) return;
+  startingConferenceCallTime = Date.now();
 
   // Before anything is awaited, while the click still allows the sound to start
   createAudioElement();
@@ -582,6 +593,7 @@ export function removeGroupCallAudioElement() {
   audioElement?.pause();
   audioContext = undefined;
   audioElement = undefined;
+  startingConferenceCallTime = undefined;
 }
 
 // Tells when the page is not allowed to use the camera or the microphone. A device that is missing, or busy in
