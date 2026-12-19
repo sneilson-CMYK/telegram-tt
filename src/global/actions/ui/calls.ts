@@ -33,6 +33,8 @@ const silentSound = 'data:audio/mpeg;base64,SUQzBAAAAAABEVRYWFgAAAAtAAADY29tbWVu
 const MEDIA_PERMISSION_ERRORS = new Set(['NotAllowedError', 'SecurityError']);
 
 let audioElement: HTMLAudioElement | undefined;
+// The page of a call's participants that is being loaded
+let loadingParticipantsKey: string | undefined;
 let audioContext: AudioContext | undefined;
 let sounds: Record<CallSound, HTMLAudioElement>;
 
@@ -354,7 +356,14 @@ addActionHandler('loadMoreGroupCallParticipants', (global): ActionReturnType => 
     return;
   }
 
-  void requestGroupCallParticipants(groupCall, groupCall.nextOffset);
+  // The same page is not asked for twice at a time, as by the list and by the loading of all pages
+  const requestKey = `${groupCall.id}_${groupCall.nextOffset || ''}`;
+  if (requestKey === loadingParticipantsKey) return;
+
+  loadingParticipantsKey = requestKey;
+  void requestGroupCallParticipants(groupCall, groupCall.nextOffset).finally(() => {
+    if (loadingParticipantsKey === requestKey) loadingParticipantsKey = undefined;
+  });
 });
 
 addActionHandler('requestMasterAndRequestCall', (global, actions, payload): ActionReturnType => {

@@ -16,6 +16,9 @@ import { selectChat } from '../../selectors';
 import { selectGroupCall, selectPhoneCallUser } from '../../selectors/calls';
 import { checkNavigatorUserMediaPermissions, initializeSounds } from '../ui/calls';
 
+// Bigger calls load the rest of their participants as the list is scrolled
+const GROUP_CALL_PARTICIPANTS_AUTOLOAD_LIMIT = 2000;
+
 addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
   switch (update['@type']) {
     case 'updateGroupCall': {
@@ -63,6 +66,7 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
 
       // `vibecalls` should disconnect if the participant is us but from another device
       global = getGlobal();
+      const prevNextOffset = selectGroupCall(global, groupCallId)?.nextOffset;
       participants.forEach((participant) => {
         if (participant.id) {
           global = updateGroupCallParticipant(
@@ -87,7 +91,18 @@ addActionHandler('apiUpdate', (global, actions, update): ActionReturnType => {
           isCallNotEmpty: true,
         }, true);
       }
-      return global;
+
+      // The call that is joined loads all of its participants, a page after another: the ones with a camera can be
+      // on any page, and the list that loads more as it is scrolled may be out of sight. The last page names no
+      // next one.
+      const loadedCount = Object.keys(groupCall?.participants || {}).length;
+      const shouldLoadMore = Boolean(nextOffset) && nextOffset !== prevNextOffset
+        && groupCallId === global.groupCalls.activeGroupCallId && loadedCount < GROUP_CALL_PARTICIPANTS_AUTOLOAD_LIMIT;
+      if (!shouldLoadMore) return global;
+
+      setGlobal(global);
+      actions.loadMoreGroupCallParticipants();
+      return undefined;
     }
     case 'updateGroupCallMessage': {
       return addGroupCallMessage(global, update.groupCallId, update.message);
