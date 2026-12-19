@@ -207,6 +207,17 @@ const SettingsMain = ({
           </ListItem>
 
           <ListItem
+            icon="phone-filled"
+            iconBg="green"
+            multiline
+            narrow
+            onClick={() => openSettingsScreen({ screen: SettingsScreens.Calls })}
+          >
+            <span className="title">{lang('SettingsCalls')}</span>
+            <span className="subtitle">{lang('SettingsCallsDesc')}</span>
+          </ListItem>
+
+          <ListItem
             icon="smile-filled"
             iconBg="pink"
             multiline

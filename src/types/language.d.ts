@@ -2430,6 +2430,15 @@ export interface LangPair {
   'SettingsDataDesc': undefined;
   'SettingsFoldersDesc': undefined;
   'SettingsPerformanceDesc': undefined;
+  'SettingsCalls': undefined;
+  'SettingsCallsDesc': undefined;
+  'SettingsKeywordsCalls': undefined;
+  'SettingsCallsAccessHint': undefined;
+  'SettingsCallsAllowAccess': undefined;
+  'SettingsCallsTestCamera': undefined;
+  'SettingsCallsStopCameraTest': undefined;
+  'SettingsCallsCameraStarting': undefined;
+  'SettingsCallsCameraFailed': undefined;
   'SettingsStickersDesc': undefined;
   'SettingsSessionsDesc': undefined;
   'WalletProvisioning': undefined;

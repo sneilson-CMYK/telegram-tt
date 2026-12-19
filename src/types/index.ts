@@ -323,6 +323,7 @@ export enum SettingsScreens {
   DoNotTranslate,
   FoldersShare,
   Passkeys,
+  Calls,
 }
 
 export type StickerSetOrReactionsSetOrRecent = Pick<ApiStickerSet, (

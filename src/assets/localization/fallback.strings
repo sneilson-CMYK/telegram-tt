@@ -3293,6 +3293,15 @@
 "SettingsDataDesc" = "Media Download, Cache";
 "SettingsFoldersDesc" = "Sort chats into folders";
 "SettingsPerformanceDesc" = "Animations, Transitions, Autoplay";
+"SettingsCalls" = "Calls";
+"SettingsCallsDesc" = "Camera, Microphone, Speaker";
+"SettingsKeywordsCalls" = "camera, webcam, microphone, speaker, audio, video chat, devices";
+"SettingsCallsAccessHint" = "Telegram needs access to your camera and microphone to list them.";
+"SettingsCallsAllowAccess" = "Show My Devices";
+"SettingsCallsTestCamera" = "Test Camera";
+"SettingsCallsStopCameraTest" = "Stop Test";
+"SettingsCallsCameraStarting" = "Starting the camera…";
+"SettingsCallsCameraFailed" = "This camera gives no picture. It may be in use by another app.";
 "SettingsStickersDesc" = "Stickers, Emoji, Reactions";
 "SettingsLanguageDesc" = "{language}, Translate Messages";
 "SettingsSessionsDesc" = "Sessions, Automatically terminate";

@@ -25,6 +25,7 @@ import SettingsSearch from './search/SettingsSearch';
 import SettingsActiveSessions from './SettingsActiveSessions';
 import SettingsActiveWebsites from './SettingsActiveWebsites';
 import SettingsAutoDeleteMessages from './SettingsAutoDeleteMessages';
+import SettingsCalls from './SettingsCalls';
 import SettingsCustomEmoji from './SettingsCustomEmoji';
 import SettingsDataStorage from './SettingsDataStorage';
 import SettingsDoNotTranslate from './SettingsDoNotTranslate';
@@ -541,6 +542,11 @@ const Settings = ({
             isActive={isScreenActive}
             onReset={handleReset}
           />
+        );
+
+      case SettingsScreens.Calls:
+        return (
+          <SettingsCalls isActive={isScreenActive} onReset={handleReset} />
         );
 
       case SettingsScreens.Performance:

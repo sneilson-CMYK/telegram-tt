@@ -107,6 +107,14 @@ export const SETTINGS_SEARCH_SECTIONS: SettingsSearchSection[] = [
     iconBg: 'purple',
   },
   {
+    screen: SettingsScreens.Calls,
+    parent: SettingsScreens.Main,
+    titleKey: 'SettingsCalls',
+    keywordsKey: 'SettingsKeywordsCalls',
+    icon: 'phone-filled',
+    iconBg: 'green',
+  },
+  {
     screen: SettingsScreens.Stickers,
     parent: SettingsScreens.Main,
     titleKey: 'MenuStickers',
@@ -323,6 +331,10 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
     'AutoDownloadPhotosTitle', 'AutoDownloadVideosTitle', 'AutoDownloadFilesTitle', 'AutoDownloadSettingsContacts',
     'AutoDownloadSettingsPrivateChats', 'AutoDownloadSettingsGroupChats', 'AutoDownloadSettingsChannels',
     'AutoDownloadMaxFileSize', 'SettingsDataClearMediaCache',
+  ]),
+
+  ...buildEntries(SettingsScreens.Calls, [
+    'GroupCallCamera', 'GroupCallMicrophone', 'GroupCallNoiseSuppression', 'GroupCallSpeaker',
   ]),
 
   ...buildEntries(SettingsScreens.Performance, [
