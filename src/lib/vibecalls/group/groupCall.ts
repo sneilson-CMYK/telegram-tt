@@ -38,6 +38,8 @@ const UNSTARTED_VIDEO_TIMEOUT = 8000;
 // A camera that starts to bring data stays requested on its own for this long, so that the UI takes the request
 // over without a gap
 const VIDEO_HANDOVER_DURATION = 3000;
+// How long one's own camera is given to bring its first picture
+const CAMERA_START_TIMEOUT = 5000;
 // The stalled cameras are reported again this often, which gets the info about their owners refreshed
 const STALLED_VIDEO_REPORT_INTERVAL = 10000;
 const VIDEO_RTP_CLOCK_RATE = 90000;
@@ -589,9 +591,16 @@ async function getUserStream(streamType: StreamType, facing: VideoFacingModeEnum
     const vid = document.createElement('video');
     vid.srcObject = media;
 
-    const deferred = new Deferred();
-    vid.oncanplay = () => deferred.resolve();
-    await deferred.promise;
+    // Some cameras, such as a virtual camera with nothing behind it, open but never bring a picture
+    const deferred = new Deferred<boolean>();
+    vid.oncanplay = () => deferred.resolve(true);
+    const timeout = window.setTimeout(() => deferred.resolve(false), CAMERA_START_TIMEOUT);
+    const hasPicture = await deferred.promise;
+    window.clearTimeout(timeout);
+    if (!hasPicture) {
+      media.getTracks().forEach((track) => track.stop());
+      throw new Error('The camera brings no picture');
+    }
   }
 
   return media;

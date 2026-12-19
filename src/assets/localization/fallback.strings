@@ -4522,6 +4522,7 @@
 "GroupCallPinChatCameras" = "Pin on message";
 "GroupCallChatReplyTo" = "Reply to {user}";
 "GroupCallRoomChat" = "Room chat";
+"GroupCallCameraFailed" = "The camera did not start. It may be in use by another app. You can pick another camera in the video options.";
 "GroupCallRoomChatEmpty" = "No messages in the room yet";
 "GroupCallRoomChatOff" = "Messages are turned off in this video chat";
 "GroupCallChatEditing" = "Editing";

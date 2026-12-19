@@ -3376,6 +3376,7 @@ export interface LangPair {
   'GroupCallHideStalledCameras': undefined;
   'GroupCallPinChatCameras': undefined;
   'GroupCallRoomChat': undefined;
+  'GroupCallCameraFailed': undefined;
   'GroupCallRoomChatEmpty': undefined;
   'GroupCallRoomChatOff': undefined;
   'GroupCallChatEditing': undefined;

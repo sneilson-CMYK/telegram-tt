@@ -95,14 +95,21 @@ addActionHandler('leaveGroupCall', async (global, actions, payload): Promise<voi
   }
 });
 
-addActionHandler('toggleGroupCallVideo', async (global): Promise<void> => {
+addActionHandler('toggleGroupCallVideo', async (global, actions): Promise<void> => {
   const groupCall = selectActiveGroupCall(global);
   const user = selectUser(global, global.currentUserId!);
   if (!user || !groupCall) {
     return;
   }
 
+  const wasEnabled = isStreamEnabled('video');
   await toggleStream('video');
+
+  // The camera is missing, busy in another app, or brings no picture
+  if (!wasEnabled && !isStreamEnabled('video')) {
+    actions.showNotification({ message: { key: 'GroupCallCameraFailed' }, tabId: getCurrentTabId() });
+    return;
+  }
 
   await callApi('editGroupCallParticipant', {
     call: groupCall,
