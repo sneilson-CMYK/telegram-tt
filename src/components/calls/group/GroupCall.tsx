@@ -615,17 +615,19 @@ const GroupCall = ({
     if (!openDetachedWindow()) showNotification({ message: { key: 'GroupCallDetachBlocked' } });
   });
 
-  // A call that is joined while the main page shows another one opens in a window of its own, which the browser
-  // allows shortly after the click that joined it. Otherwise it takes the main page. A call that is joined again by
-  // itself has no click, and waits in its bar.
+  // A call opens in a window of its own when it is joined, unless that is turned off, and so does a call that is
+  // joined while the main page shows another one. The browser allows the window shortly after the click that joined
+  // the call. Otherwise the call takes the main page. A call that is joined again by itself has no click, and stays
+  // where it is: in the main page or in its bar.
   useEffect(() => {
-    if (isShownInPage || checkIsCallRejoining(groupCallId)) return;
+    if (checkIsCallRejoining(groupCallId)) return;
 
-    const global = getGlobal();
-    const hasOtherCalls = global.groupCalls.activeGroupCallIds.length > 1;
-    if (hasOtherCalls && !isMobile && navigator.userActivation?.isActive && openDetachedWindow()) return;
+    const shouldDetach = isShownInPage
+      ? getCallLayoutPrefs().shouldOpenDetached ?? true
+      : getGlobal().groupCalls.activeGroupCallIds.length > 1;
+    if (shouldDetach && !isMobile && navigator.userActivation?.isActive && openDetachedWindow()) return;
 
-    toggleGroupCallPanel({ groupCallId, force: false });
+    if (!isShownInPage) toggleGroupCallPanel({ groupCallId, force: false });
     // eslint-disable-next-line react-hooks-static-deps/exhaustive-deps
   }, []);
 
@@ -744,7 +746,6 @@ const GroupCall = ({
   const chatUnreadTotal = useMemo(() => {
     return Object.values(chatUnreadCounts).reduce((total, count) => total + count, 0);
   }, [chatUnreadCounts]);
-  const unreadTotal = chatUnreadTotal + roomChatUnreadCount;
 
   // The videos wanted on the stage. A pinned video whose tile is gone (a camera that stalls, restarts or is turned
   // off) stays wanted, takes no room meanwhile and comes back to the stage with its tile. Kept for a reload or a rejoin
@@ -851,6 +852,9 @@ const GroupCall = ({
   const [shouldPinChatCameras, setShouldPinChatCameras] = useState(
     () => getCallLayoutPrefs().shouldPinChatCameras ?? true,
   );
+  const [shouldOpenDetached, setShouldOpenDetached] = useState(
+    () => getCallLayoutPrefs().shouldOpenDetached ?? true,
+  );
 
   // The divider's place is saved when it is let go, see `handleSplitterPointerDown`
   useEffect(() => {
@@ -863,10 +867,11 @@ const GroupCall = ({
       isSelfVideoHidden,
       isToastSoundOff: !isToastSoundOn,
       shouldPinChatCameras,
+      shouldOpenDetached,
     });
   }, [
     isSpeakerView, tileSize, autoScrollMode, isDataSaver, shouldSortBySpeakers, isSelfVideoHidden, isToastSoundOn,
-    shouldPinChatCameras,
+    shouldPinChatCameras, shouldOpenDetached,
   ]);
   const {
     videoLayout,
@@ -1103,6 +1108,10 @@ const GroupCall = ({
     setIsToastSoundOn(!isToastSoundOn);
   });
 
+  const handleToggleOpenDetached = useLastCallback(() => {
+    setShouldOpenDetached(!shouldOpenDetached);
+  });
+
   const handleUnpinAll = useLastCallback(() => {
     setPinnedVideos([]);
   });
@@ -1314,12 +1323,15 @@ const GroupCall = ({
   }
 
   function renderToolbarButton({
-    iconName, label, badge, badgeClassName, className, isDisabled, isLoading, onClick, onMouseDown, onMouseUp,
+    iconName, label, badge, badgeClassName, roomBadge, className, isDisabled, isLoading, onClick, onMouseDown,
+    onMouseUp,
   }: {
     iconName: IconName;
     label: string;
     badge?: string;
     badgeClassName?: string;
+    // The unread messages of the call's own chat, counted apart
+    roomBadge?: string;
     className?: string;
     isDisabled?: boolean;
     // Shows a spinner over the icon
@@ -1344,6 +1356,9 @@ const GroupCall = ({
         <span className={styles.toolbarLabel}>{label}</span>
         {badge !== undefined && (
           <span className={buildClassName(styles.toolbarBadge, badgeClassName)}>{badge}</span>
+        )}
+        {roomBadge !== undefined && (
+          <span className={buildClassName(styles.toolbarBadge, styles.toolbarBadgeRoom)}>{roomBadge}</span>
         )}
         {isLoading && <Spinner className={styles.toolbarSpinner} color="white" />}
       </Button>
@@ -1547,9 +1562,10 @@ const GroupCall = ({
               {renderToolbarButton({
                 iconName: 'group',
                 label: lang('GroupCallParticipants'),
-                // Counts the unread messages while there are any
-                badge: lang.number(unreadTotal || shownParticipantsCount),
-                badgeClassName: unreadTotal ? styles.toolbarBadgeUnread : undefined,
+                // Counts the unread private messages while there are any
+                badge: lang.number(chatUnreadTotal || shownParticipantsCount),
+                badgeClassName: chatUnreadTotal ? styles.toolbarBadgeUnread : undefined,
+                roomBadge: roomChatUnreadCount ? lang.number(roomChatUnreadCount) : undefined,
                 className: isParticipantsShown ? styles.toolbarButtonActive : undefined,
                 onClick: handleToggleParticipantsPanel,
               })}
@@ -1665,6 +1681,7 @@ const GroupCall = ({
                 {renderOptionItem('GroupCallDataSaver', isDataSaver, handleToggleDataSaver)}
                 {renderOptionItem('GroupCallHideSelfVideo', isSelfVideoHidden, handleToggleSelfVideoHidden)}
                 {renderOptionItem('GroupCallToastSound', isToastSoundOn, handleToggleToastSound)}
+                {!isMobile && renderOptionItem('GroupCallAutoDetach', shouldOpenDetached, handleToggleOpenDetached)}
                 {pinnedVideos.length > 0 && (
                   <MenuItem icon="unpin" onClick={handleUnpinAll}>{lang('GroupCallUnpinAll')}</MenuItem>
                 )}

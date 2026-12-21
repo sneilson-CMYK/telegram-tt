@@ -92,6 +92,11 @@
   text-align: center;
 }
 
+// The color of the call's own chat, unlike the red of private messages
+.roomChatBadge {
+  background: #3390ec;
+}
+
 .roomChatTitle {
   overflow: hidden;
   flex: 1;

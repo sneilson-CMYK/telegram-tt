@@ -369,6 +369,12 @@
   background: #e02828;
 }
 
+// The unread messages of the call's own chat, at the other corner from the private ones
+.toolbarBadgeRoom {
+  inset-inline: 0.375rem auto;
+  background: #3390ec;
+}
+
 // Over the icon of a button that waits for the connection
 .toolbarSpinner {
   position: absolute;
@@ -511,7 +517,7 @@
     display: none;
   }
 
-  .toolbarBadge:not(.toolbarBadgeUnread) {
+  .toolbarBadge:not(.toolbarBadgeUnread, .toolbarBadgeRoom) {
     display: none;
   }
 

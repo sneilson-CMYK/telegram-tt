@@ -181,7 +181,12 @@ const GroupCallParticipantList = ({
       {onOpenRoomChat && (
         <ListItem
           leftElement={<Icon name="comments" className={styles.roomChatIcon} />}
-          rightElement={<Badge text={roomChatUnreadCount ? lang.number(roomChatUnreadCount) : undefined} />}
+          rightElement={(
+            <Badge
+              text={roomChatUnreadCount ? lang.number(roomChatUnreadCount) : undefined}
+              className={styles.roomChatBadge}
+            />
+          )}
           className={styles.roomChat}
           ripple
           onClick={onOpenRoomChat}

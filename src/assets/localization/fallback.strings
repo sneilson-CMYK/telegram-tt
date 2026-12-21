@@ -4549,6 +4549,7 @@
 "GroupCallPopOutCall" = "Keep on top in its own window";
 "GroupCallPopOutCallBack" = "Bring the call back here";
 "GroupCallDetach" = "Open in a separate window";
+"GroupCallAutoDetach" = "Open calls in a separate window";
 "GroupCallDetachBlocked" = "The browser blocked the new window. Allow pop-ups for this site and try again.";
 "GroupCallPoppedOut" = "The call is open in its own window";
 "GroupCallNoCameras" = "No cameras on";

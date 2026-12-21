@@ -48,6 +48,8 @@ export type CallLayoutPrefs = {
   isNoiseSuppressionOff?: boolean;
   // Whether a participant's camera is pinned when they send a message. Turned on unless saved off.
   shouldPinChatCameras?: boolean;
+  // Whether a call opens in a window of its own when it is joined. Turned on unless saved off.
+  shouldOpenDetached?: boolean;
 };
 
 let prefs: CallLayoutPrefs | undefined;

@@ -3402,6 +3402,7 @@ export interface LangPair {
   'GroupCallPopOutCall': undefined;
   'GroupCallPopOutCallBack': undefined;
   'GroupCallDetach': undefined;
+  'GroupCallAutoDetach': undefined;
   'GroupCallDetachBlocked': undefined;
   'GroupCallPoppedOut': undefined;
   'GroupCallNoCameras': undefined;
