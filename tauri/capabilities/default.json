@@ -8,6 +8,7 @@
     "allow-set-notifications-count",
     "allow-set-window-title",
     "allow-open-new-window-cmd",
+    "allow-close-popup-window",
     "allow-save-current-url",
     "allow-set-menu-translations",
     "core:event:default",

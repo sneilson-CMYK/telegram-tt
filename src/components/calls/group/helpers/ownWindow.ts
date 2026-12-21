@@ -49,7 +49,12 @@ export function openOwnWindow(
   // A reload or a closed app takes the content away, so the window goes with it
   function close() {
     release();
-    if (!newWindow!.closed) newWindow!.close();
+    if (newWindow!.closed) return;
+
+    // The Tauri app keeps a window that its page closes, empty, so the app is asked to close it by its label
+    const tauriLabel = newWindow!.__TAURI_INTERNALS__?.metadata.currentWindow.label;
+    newWindow!.close();
+    if (tauriLabel) window.tauri.closePopupWindow(tauriLabel);
   }
 
   newWindow.addEventListener('pagehide', release);

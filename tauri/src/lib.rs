@@ -2,7 +2,10 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 
 use serde_json::json;
-use tauri::{Emitter, LogicalPosition, Manager, webview::DownloadEvent};
+use tauri::{
+  Emitter, LogicalPosition, Manager,
+  webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse},
+};
 use url::Url;
 use uuid::Uuid;
 
@@ -62,6 +65,10 @@ pub const WINDOW_HEIGHT: f64 = 700.0;
 pub const WINDOW_MIN_WIDTH: f64 = 360.0;
 pub const WINDOW_MIN_HEIGHT: f64 = 200.0;
 
+// Labels of the windows that a page opens for its own content, such as a call's window
+pub const POPUP_LABEL_PREFIX: &str = "popup-";
+const POPUP_URL: &str = "about:blank";
+
 pub static LAST_URL: LazyLock<std::sync::Mutex<String>> =
   LazyLock::new(|| std::sync::Mutex::new(BASE_URL.to_string()));
 
@@ -100,12 +107,20 @@ pub(crate) fn save_window_url(app: &tauri::AppHandle, window_label: &str) {
   }
 }
 
+// The windows that show the app itself. A page's own windows live and close with their page.
+pub(crate) fn get_app_windows(app: &tauri::AppHandle) -> Vec<tauri::Window> {
+  app
+    .windows()
+    .into_iter()
+    .filter(|(label, _)| !label.starts_with(POPUP_LABEL_PREFIX))
+    .map(|(_, window)| window)
+    .collect()
+}
+
 pub fn run() {
   let app = tauri::Builder::default()
     .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-      let active_windows = app.windows();
-      if active_windows.len() >= 1 {
-        let window = active_windows.values().next().unwrap();
+      if let Some(window) = get_app_windows(app).first() {
         window.set_focus().unwrap_or_default();
       } else {
         open_new_window(app.clone(), BASE_URL.to_string()).unwrap();
@@ -122,9 +137,10 @@ pub fn run() {
 
   let app = app.on_window_event(|window, event| match event {
     tauri::WindowEvent::CloseRequested { api, .. } => {
-      let active_windows = window.app_handle().windows();
+      let is_last_app_window = !window.label().starts_with(POPUP_LABEL_PREFIX)
+        && get_app_windows(window.app_handle()).len() == 1;
 
-      if active_windows.len() == 1 {
+      if is_last_app_window {
         // Save current URL before hiding the last window
         save_window_url(&window.app_handle(), window.label());
 
@@ -195,6 +211,7 @@ pub fn run() {
     set_notifications_count,
     set_window_title,
     open_new_window_cmd,
+    close_popup_window,
     save_current_url,
     set_menu_translations
   ]);
@@ -308,6 +325,18 @@ async fn open_new_window_cmd(app: tauri::AppHandle, url: String) -> bool {
   open_new_window(app, url).is_ok()
 }
 
+// A window that its page closes with `window.close` loses its content and stays open, so the page asks for the rest
+#[tauri::command]
+fn close_popup_window(app: tauri::AppHandle, label: String) {
+  if !label.starts_with(POPUP_LABEL_PREFIX) {
+    return;
+  }
+
+  if let Some(window) = app.get_webview_window(&label) {
+    window.close().unwrap_or_default();
+  }
+}
+
 #[tauri::command]
 fn save_current_url(window: tauri::WebviewWindow) {
   if let Ok(current_url) = window.url() {
@@ -342,6 +371,10 @@ pub(crate) fn open_new_window(
     env!("CARGO_PKG_VERSION")
   ))
   .on_navigation(move |url| is_allowed_app_url(url, &base_url))
+  .on_new_window({
+    let app = app.clone();
+    move |url, features| open_popup_window(&app, url, features)
+  })
   .on_download(|window, event| {
     match event {
       #[allow(unused_variables)]
@@ -405,6 +438,37 @@ pub(crate) fn open_new_window(
   }
 
   Ok(window)
+}
+
+// Gives the page the empty window that it asks for with `window.open('')` and fills by itself. The window stays empty:
+// it cannot load a page.
+fn open_popup_window(
+  app: &tauri::AppHandle,
+  url: Url,
+  features: NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+  if url.as_str() != POPUP_URL {
+    return NewWindowResponse::Deny;
+  }
+
+  let window_label = format!("{POPUP_LABEL_PREFIX}{}", Uuid::new_v4());
+  let window = tauri::WebviewWindowBuilder::new(app, window_label, tauri::WebviewUrl::External(url))
+    .window_features(features)
+    .title(DEFAULT_WINDOW_TITLE)
+    .min_inner_size(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
+    .on_navigation(|url| url.as_str() == POPUP_URL)
+    .on_document_title_changed(|window, title| {
+      window.set_title(&title).unwrap_or_default();
+    })
+    .build();
+
+  match window {
+    Ok(window) => NewWindowResponse::Create { window },
+    Err(err) => {
+      log::error!("Failed to open a popup window: {:?}", err);
+      NewWindowResponse::Deny
+    }
+  }
 }
 
 fn resolve_app_url(url: &str, base_url: &Url) -> Option<Url> {

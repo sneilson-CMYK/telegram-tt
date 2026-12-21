@@ -5,6 +5,7 @@ fn main() {
       "set_notifications_count",
       "set_window_title",
       "open_new_window_cmd",
+      "close_popup_window",
       "save_current_url",
       "set_menu_translations",
     ]),

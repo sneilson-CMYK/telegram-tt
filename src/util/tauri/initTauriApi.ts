@@ -18,6 +18,11 @@ export default function initTauriApi() {
     return core.invoke<boolean>('open_new_window_cmd', { url });
   }
 
+  async function closePopupWindow(label: string) {
+    const core = await corePromise;
+    return core.invoke<void>('close_popup_window', { label });
+  }
+
   async function setWindowTitle(title: string) {
     const core = await corePromise;
     return core.invoke<void>('set_window_title', { title });
@@ -29,6 +34,7 @@ export default function initTauriApi() {
     markTitleBarOverlay,
     setNotificationsCount,
     openNewWindow,
+    closePopupWindow,
     relaunch: () => import('@tauri-apps/plugin-process').then(({ relaunch }) => relaunch()),
     checkUpdate: () => import('@tauri-apps/plugin-updater').then(({ check }) => check()),
     getCurrentWindow: () => import('@tauri-apps/api/window').then(({ getCurrentWindow }) => getCurrentWindow()),

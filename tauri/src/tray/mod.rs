@@ -108,7 +108,7 @@ fn tray_click_handler(tray: &TrayIcon, event: TrayIconEvent) {
 }
 
 fn handle_icon_click(app: &AppHandle, only_open: bool) {
-  let active_windows = app.windows();
+  let active_windows = crate::get_app_windows(app);
 
   if active_windows.is_empty() {
     // No open windows, restore with last URL.
@@ -125,13 +125,13 @@ fn handle_icon_click(app: &AppHandle, only_open: bool) {
   }
 
   // Check if any window is visible (since clicking tray unfocuses windows).
-  let visible_window = active_windows.iter().find(|(_, window)| {
+  let visible_window = active_windows.iter().find(|window| {
     window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
   });
 
-  let Some((_, visible_window)) = visible_window else {
+  let Some(visible_window) = visible_window else {
     // No visible window, show and focus the first available window.
-    if let Some((_, window)) = active_windows.iter().next() {
+    if let Some(window) = active_windows.first() {
       if let Err(err) = window.unminimize() {
         log::warn!("Failed to unminimize window: {:?}", err);
       }

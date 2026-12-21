@@ -45,8 +45,12 @@ export default function setupTauriListeners() {
     }
   }, true);
 
+  const openEmptyWindow = window.open.bind(window);
   window.open = (url: string | URL | undefined, target?: string, features?: string) => {
-    if (url) openLink(url);
+    // A window that the app fills by itself, such as a call's window
+    if (!url) return openEmptyWindow(url, target, features);
+
+    openLink(url);
     // eslint-disable-next-line no-null/no-null
     return null;
   };
