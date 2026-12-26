@@ -8,6 +8,7 @@ fn main() {
       "close_popup_window",
       "save_current_url",
       "set_menu_translations",
+      "show_message_notification",
     ]),
   ))
   .expect("Failed to build Tauri application")

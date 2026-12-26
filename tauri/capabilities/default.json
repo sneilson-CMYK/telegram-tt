@@ -11,6 +11,7 @@
     "allow-close-popup-window",
     "allow-save-current-url",
     "allow-set-menu-translations",
+    "allow-show-message-notification",
     "core:event:default",
     "core:window:allow-is-fullscreen",
     "core:window:allow-start-dragging",

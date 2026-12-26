@@ -363,12 +363,30 @@ export async function notifyAboutMessage({
     await loadCustomEmoji(activeReaction.reaction.documentId);
   }
 
-  const icon = getGlobal().passcode.isScreenLocked ? undefined : await getAvatar(chat);
+  // The desktop app shows who wrote or reacted, as its notification has room for no other picture
+  const avatarPeer = (IS_TAURI && (
+    activeReaction ? selectPeer(getGlobal(), activeReaction.peerId) : selectSender(getGlobal(), message as ApiMessage)
+  )) || chat;
+  const icon = getGlobal().passcode.isScreenLocked ? undefined : await getAvatar(avatarPeer);
 
   const {
     title,
     body,
   } = getNotificationContent(chat, message as ApiMessage, activeReaction);
+
+  // The desktop app shows its own notification, which opens the message on click and plays the system sound
+  if (IS_TAURI) {
+    void window.tauri.showMessageNotification({
+      title,
+      body,
+      chatId: chat.id,
+      messageId: message.id,
+      isSilent: Boolean(isSilent || message.isSilent),
+      avatarUrl: icon,
+      avatarPeerId: avatarPeer.id,
+    });
+    return;
+  }
 
   // Without push state for this account the worker drops the notification, so the page shows it instead
   const identity = canUseServiceWorker ? await getPushIdentity().catch(() => undefined) : undefined;
@@ -434,7 +452,7 @@ export async function notifyAboutMessage({
     // Play sound when notification is displayed
     notification.onshow = () => {
       // TODO Update when reaction badges are implemented
-      if (isSilent || isReaction || message.isSilent || IS_TAURI) return;
+      if (isSilent || isReaction || message.isSilent) return;
       playNotifySoundDebounced(String(message.id) || chat.id);
     };
   }

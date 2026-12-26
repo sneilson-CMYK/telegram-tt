@@ -12,6 +12,7 @@ use uuid::Uuid;
 mod deeplink;
 use deeplink::Deeplink;
 
+mod notification;
 mod tray;
 mod window;
 use crate::window::{WINDOW_STATES, WindowState};
@@ -213,7 +214,8 @@ pub fn run() {
     open_new_window_cmd,
     close_popup_window,
     save_current_url,
-    set_menu_translations
+    set_menu_translations,
+    notification::show_message_notification
   ]);
 
   app

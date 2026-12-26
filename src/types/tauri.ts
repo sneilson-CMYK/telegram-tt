@@ -11,6 +11,17 @@ type TauriApi = {
   checkUpdate: () => Promise<Update | null>;
   getCurrentWindow: () => Promise<TauriWindow>;
   setWindowTitle: (title: string) => Promise<void>;
+  showMessageNotification: (notification: TauriMessageNotification) => Promise<void>;
+};
+
+export type TauriMessageNotification = {
+  title: string;
+  body: string;
+  chatId: string;
+  messageId: number;
+  isSilent: boolean;
+  avatarUrl?: string;
+  avatarPeerId?: string;
 };
 
 declare global {

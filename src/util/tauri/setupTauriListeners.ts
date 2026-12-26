@@ -8,6 +8,11 @@ type DownloadFinishedEvent = {
   url: string;
 };
 
+type MessageNotificationClickEvent = {
+  chatId: string;
+  messageId: number;
+};
+
 let isSetup = false;
 export default function setupTauriListeners() {
   if (isSetup) return;
@@ -27,6 +32,14 @@ export default function setupTauriListeners() {
 
       getActions().showNotification({
         message: { key: 'NativeDownloadFailed' },
+      });
+    });
+
+    listen<MessageNotificationClickEvent>('message-notification-click', ({ payload }) => {
+      getActions().focusMessage({
+        chatId: payload.chatId,
+        messageId: payload.messageId,
+        shouldReplaceHistory: true,
       });
     });
   });
