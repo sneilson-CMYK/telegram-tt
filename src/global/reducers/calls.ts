@@ -127,6 +127,28 @@ export function removeActiveGroupCall<T extends GlobalState>(global: T, groupCal
   };
 }
 
+// What is known of a call's participants dates from the last time it was joined or shown: no update about them comes
+// meanwhile. Without them and the page they were loaded up to, a join loads them all anew.
+export function resetGroupCallParticipants<T extends GlobalState>(global: T, groupCallId: string): T {
+  const groupCall = selectGroupCall(global, groupCallId);
+  if (!groupCall) return global;
+
+  return {
+    ...global,
+    groupCalls: {
+      ...global.groupCalls,
+      byId: {
+        ...global.groupCalls.byId,
+        [groupCallId]: {
+          ...groupCall,
+          participants: {},
+          nextOffset: undefined,
+        },
+      },
+    },
+  };
+}
+
 export function updateGroupCallParticipant<T extends GlobalState>(
   global: T,
   groupCallId: string,

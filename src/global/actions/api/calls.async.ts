@@ -40,6 +40,7 @@ import {
   deleteGroupCallMessages,
   removeActiveGroupCall,
   removeGroupCall,
+  resetGroupCallParticipants,
   updateGroupCall,
 } from '../../reducers/calls';
 import { updateTabState } from '../../reducers/tabs';
@@ -404,6 +405,11 @@ addActionHandler('connectToGroupCall', async (global, actions, payload): Promise
 
   // Left meanwhile: the connection is not made then
   if (e2e && !checkIsGroupCallJoining(groupCallId, audio)) return;
+
+  // Before the join, whose answer brings the first of the participants
+  global = getGlobal();
+  global = resetGroupCallParticipants(global, groupCallId);
+  setGlobal(global);
 
   const params = await joinGroupCall(
     groupCall.id, localParticipantId, audio.context, audio.element, actions.apiUpdate, Boolean(e2e),
