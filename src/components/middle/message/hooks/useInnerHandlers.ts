@@ -5,7 +5,9 @@ import type { IAlbum, ThreadId } from '../../../../types';
 import { MAIN_THREAD_ID } from '../../../../api/types';
 import { MediaViewerOrigin } from '../../../../types';
 
-import { getMainUsername, getMessagePhoto, getWebPagePhoto, getWebPageVideo } from '../../../../global/helpers';
+import {
+  getMainUsername, getMessagePhoto, getWebPagePhoto, getWebPageVideo, hasMessageTtl,
+} from '../../../../global/helpers';
 import { getMessageReplyInfo } from '../../../../global/helpers/replies';
 import { tryParseDeepLink } from '../../../../util/deepLinkParser';
 import { getRichQuoteText } from '../../../../util/text/richQuote';
@@ -55,7 +57,7 @@ export default function useInnerHandlers({
   const {
     openChat, openChatWithDraft, showNotification, focusMessage, openMediaViewer, openAudioPlayer,
     markMessagesRead, cancelUploadMedia, openForwardMenu,
-    openChatLanguageModal, openThread, openStoryViewer, searchChatMediaMessages,
+    openChatLanguageModal, openThread, openStoryViewer, searchChatMediaMessages, openOneTimeMediaModal,
   } = getActions();
 
   const {
@@ -180,6 +182,11 @@ export default function useInnerHandlers({
     });
   });
   const handlePhotoMediaClick = useLastCallback((): void => {
+    if (hasMessageTtl(message)) {
+      openOneTimeMediaModal({ message });
+      return;
+    }
+
     const withDynamicLoading = !message.isEphemeral && !isScheduled && !paidMedia;
     openMediaViewerWithPhotoOrVideo(withDynamicLoading);
   });

@@ -1718,6 +1718,7 @@ const Message = ({
             isProtected={isProtected}
             theme={theme}
             isMediaNsfw={isMediaNsfw}
+            isViewOnce={hasTtl}
             onClick={handlePhotoMediaClick}
             onCancelUpload={handleCancelUpload}
           />

@@ -175,6 +175,19 @@ export function buildMessageMediaContent(
     if (video) return { video, ttlSeconds };
   }
 
+  if (media instanceof GramJs.MessageMediaPhoto && ttlSeconds !== undefined) {
+    const photo = buildPhoto(media);
+    if (photo) return { photo, ttlSeconds };
+
+    return {
+      action: {
+        mediaType: 'action',
+        type: 'expired',
+        isPhoto: true,
+      },
+    };
+  }
+
   // Other disappearing media types are not supported
   if (ttlSeconds !== undefined) {
     return undefined;

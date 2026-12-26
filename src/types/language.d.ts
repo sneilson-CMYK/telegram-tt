@@ -1758,6 +1758,7 @@ export interface LangPair {
   'ConferenceCallMessageOutgoing': undefined;
   'ActionExpiredVoice': undefined;
   'ActionExpiredVideo': undefined;
+  'ActionExpiredPhoto': undefined;
   'ActionChannelJoinedYou': undefined;
   'ActionChannelJoinedByRequestChannelYou': undefined;
   'ActionUserLeftYou': undefined;

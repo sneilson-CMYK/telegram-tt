@@ -213,7 +213,8 @@ export function getMessageIsSpoiler(message: MediaContainer) {
     || getMessageVideo(message);
 
   const invoiceMedia = getMessageInvoice(message)?.extendedMedia;
-  return Boolean(invoiceMedia || media?.isSpoiler);
+  const isViewOncePhoto = Boolean(message.content.photo && message.content.ttlSeconds !== undefined);
+  return Boolean(invoiceMedia || media?.isSpoiler || isViewOncePhoto);
 }
 
 export function buildStaticMapHash(

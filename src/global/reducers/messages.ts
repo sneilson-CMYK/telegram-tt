@@ -352,6 +352,14 @@ export function updateChatMessage<T extends GlobalState>(
           isRoundVideo: true,
         },
       };
+    } else if (message.content.photo) {
+      messageUpdate.content = {
+        action: {
+          mediaType: 'action',
+          type: 'expired',
+          isPhoto: true,
+        },
+      };
     }
   }
 

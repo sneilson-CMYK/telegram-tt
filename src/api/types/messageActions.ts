@@ -368,6 +368,7 @@ export interface ApiMessageActionExpiredContent extends ActionMediaType {
   type: 'expired';
   isVoice?: true;
   isRoundVideo?: true;
+  isPhoto?: true;
 }
 
 export interface ApiMessageActionPaidMessagesRefunded extends ActionMediaType {

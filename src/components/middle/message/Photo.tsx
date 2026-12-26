@@ -46,6 +46,7 @@ export type OwnProps<T> = {
   shouldAffectAppendix?: boolean;
   nonInteractive?: boolean;
   noSpoilerReveal?: boolean;
+  isViewOnce?: boolean;
   isDownloading?: boolean;
   isProtected?: boolean;
   theme: ThemeKey;
@@ -73,6 +74,7 @@ const Photo = <T,>({
   layout = 'intrinsic',
   nonInteractive,
   noSpoilerReveal,
+  isViewOnce,
   shouldAffectAppendix,
   isDownloading,
   isProtected,
@@ -94,7 +96,8 @@ const Photo = <T,>({
   const isIntersecting = useIsIntersecting(ref, observeIntersection);
 
   const [isLoadAllowed, setIsLoadAllowed] = useState(canAutoLoad);
-  const shouldLoad = isLoadAllowed && isIntersecting && !isPaidPreview;
+  // A view-once photo is loaded only in its own viewer
+  const shouldLoad = isLoadAllowed && isIntersecting && !isPaidPreview && !isViewOnce;
   const {
     mediaData, loadProgress,
   } = useMediaWithLoadProgress(!isPaidPreview ? getPhotoMediaHash(photo, size) : undefined, !shouldLoad);
@@ -118,7 +121,7 @@ const Photo = <T,>({
   const [isNsfwModalOpen, openNsfwModal, closeNsfwModal] = useFlag();
   const [shouldAlwaysShowNsfw, setShouldAlwaysShowNsfw] = useState(false);
 
-  const shouldShowSpoiler = isPaidPreview || photo.isSpoiler || isMediaNsfw;
+  const shouldShowSpoiler = isPaidPreview || photo.isSpoiler || isMediaNsfw || isViewOnce;
   const [isSpoilerShown, showSpoiler, hideSpoiler] = useFlag(shouldShowSpoiler);
 
   useEffect(() => {
@@ -168,7 +171,7 @@ const Photo = <T,>({
     ref: downloadButtonRef,
     shouldRender: shouldRenderDownloadButton,
   } = useShowTransition({
-    isOpen: !fullMediaData && !isLoadAllowed,
+    isOpen: !fullMediaData && !isLoadAllowed && !isViewOnce,
     withShouldRender: true,
   });
   const {
@@ -186,7 +189,7 @@ const Photo = <T,>({
       return;
     }
 
-    if (isSpoilerShown && noSpoilerReveal) {
+    if (isViewOnce || (isSpoilerShown && noSpoilerReveal)) {
       onClick?.(clickArg!, e);
       return;
     }
@@ -287,13 +290,16 @@ const Photo = <T,>({
       )}
       <MediaSpoiler
         isVisible={isSpoilerShown}
-        withAnimation={noSpoilerReveal ? undefined : true}
+        withAnimation={noSpoilerReveal || isViewOnce ? undefined : true}
         thumbDataUri={thumbDataUri}
         width={width}
         height={height}
         className="media-spoiler"
         isNsfw={isMediaNsfw}
       />
+      {isViewOnce && (
+        <Icon name="view-once" className={buildClassName(styles.controlButton, styles.viewOnceButton)} />
+      )}
       {shouldRenderTransferProgress && (
         <MediaBadge ref={transferProgressRef} className="message-transfer-progress">
           {`${Math.round(transferProgress * 100)}%`}

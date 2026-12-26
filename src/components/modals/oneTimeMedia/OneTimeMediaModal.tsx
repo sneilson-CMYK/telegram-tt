@@ -1,20 +1,23 @@
-import { memo } from '../../../lib/teact/teact';
+import { memo, useEffect } from '../../../lib/teact/teact';
 import { getActions, getGlobal } from '../../../global';
 
 import type { TabState } from '../../../global/types';
 
-import { isOwnMessage } from '../../../global/helpers';
+import { getPhotoMediaHash, isOwnMessage } from '../../../global/helpers';
 import { selectTheme } from '../../../global/selectors';
 import buildClassName from '../../../util/buildClassName';
+import stopEvent from '../../../util/stopEvent';
 
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useMedia from '../../../hooks/useMedia';
 import useShowTransitionDeprecated from '../../../hooks/useShowTransitionDeprecated';
 
 import Audio from '../../common/Audio';
 import RoundVideo from '../../middle/message/RoundVideo';
 import Button from '../../ui/Button';
+import Spinner from '../../ui/Spinner';
 
 import styles from './OneTimeMediaModal.module.scss';
 
@@ -26,7 +29,7 @@ const OneTimeMediaModal = ({
   modal,
 }: OwnProps) => {
   const {
-    closeOneTimeMediaModal,
+    closeOneTimeMediaModal, markMessagesRead,
   } = getActions();
 
   const lang = useLang();
@@ -36,6 +39,16 @@ const OneTimeMediaModal = ({
     shouldRender,
     transitionClassNames,
   } = useShowTransitionDeprecated(Boolean(modal));
+
+  const photo = modal ? message?.content.photo : undefined;
+  const photoData = useMedia(photo && getPhotoMediaHash(photo, 'full'));
+  const shouldReadPhoto = Boolean(photoData && message && !isOwnMessage(message));
+
+  // The photo counts as viewed once it is on screen
+  useEffect(() => {
+    if (!shouldReadPhoto) return;
+    markMessagesRead({ chatId: message!.chatId, messageIds: [message!.id] });
+  }, [shouldReadPhoto, message]);
 
   const handlePlayVoice = useLastCallback(() => {
     return undefined;
@@ -57,7 +70,7 @@ const OneTimeMediaModal = ({
     if (!message?.content) {
       return undefined;
     }
-    const { voice, video } = message.content;
+    const { voice, video, photo: messagePhoto } = message.content;
     if (voice) {
       return (
         <Audio
@@ -77,6 +90,18 @@ const OneTimeMediaModal = ({
           message={message}
           origin="oneTimeModal"
           onStop={handleClose}
+        />
+      );
+    } else if (messagePhoto) {
+      if (!photoData) return <Spinner color="white" />;
+
+      return (
+        <img
+          className={styles.photo}
+          src={photoData}
+          alt=""
+          draggable={false}
+          onContextMenu={stopEvent}
         />
       );
     }

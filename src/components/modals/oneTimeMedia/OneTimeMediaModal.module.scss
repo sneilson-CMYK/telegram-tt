@@ -33,6 +33,13 @@
   background: transparent;
 }
 
+.photo {
+  max-width: calc(100% - 2rem);
+  max-height: calc(100% - 10rem);
+  border-radius: 1rem;
+  object-fit: contain;
+}
+
 .footer {
   position: absolute;
   bottom: 0;

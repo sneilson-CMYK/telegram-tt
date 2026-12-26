@@ -770,7 +770,7 @@ export function selectAllowedMessageActionsSlow<T extends GlobalState>(
   const hasFavoriteSticker = hasSticker && selectIsStickerFavorite(global, message.content.sticker!);
   const canFaveSticker = !isAction && hasSticker && !hasFavoriteSticker;
   const canUnfaveSticker = !isAction && hasFavoriteSticker;
-  const canCopy = !isAction;
+  const canCopy = !isAction && !(hasTtl && content.photo);
   const canCopyLink = !isLocal && !isAction && (isChannel || isSuperGroup) && !isMonoforum;
   const canSelect = !isLocal && !isAction;
 
